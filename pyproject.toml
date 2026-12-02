@@ -215,7 +215,7 @@ dev = [
   "pytest-cov==7.1.0",
   "rich==15.0.0",
   "ruff==0.17.6",
-  "types-PyYAML==6.0.12.20261113",
+  "types-PyYAML==6.0.12.20261122",
   "types-requests==2.33.0.20260906",
   "uv==0.13.9",
 ]
