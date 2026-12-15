@@ -16,3 +16,4 @@ This site provides project documentation for HueyOS and PyHuey integration work.
    release/artifact-audit-2026-11-08.md
    testing/test-suite-taxonomy.md
    audits/v101.1-repo-control-paths.md
+   integrations/gnome-vram-panel.md
