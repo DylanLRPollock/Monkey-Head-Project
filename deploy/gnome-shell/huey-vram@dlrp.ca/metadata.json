@@ -1,0 +1,7 @@
+{
+  "uuid": "huey-vram@dlrp.ca",
+  "name": "Huey VRAM",
+  "description": "VRAM, temperature and local model controls for Huey's Tesla V100 workstation.",
+  "shell-version": ["48"],
+  "version": 1
+}

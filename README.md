@@ -112,7 +112,7 @@ First identify a model and workload that satisfy Huey's requirements for reasoni
 
 **Aggregate VRAM does not become one coherent memory pool simply by installing several cards.** Model sharding and peer-to-peer transfer require explicit runtime/topology tests. A larger model or an older/cheaper card is not automatically the better engineering choice. No additional V100 purchase is a V223 prerequisite.
 
-[Verified V100 driver baseline](docs/hardware/tesla-v100-nvidia-driver-baseline.md) · [Hardware Wiki](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki/Hardware) · [Distributed Computing Wiki](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki/Distributed-Computing)
+[Verified V100 driver baseline](docs/hardware/tesla-v100-nvidia-driver-baseline.md) · [GNOME VRAM panel](docs/integrations/gnome-vram-panel.md) · [Hardware Wiki](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki/Hardware) · [Distributed Computing Wiki](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki/Distributed-Computing)
 
 ## Cognition Stack
 
