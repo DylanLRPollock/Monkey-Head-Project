@@ -7,7 +7,7 @@
 # Philosophy: Breathing new life into old tech.
 # ---------------------------------------------------------------------------
 #
-# Checks the installed dependency set against known CVEs using
+# Checks each supported installation independently against known CVEs using
 # `pip-audit`. Runs on every PR, on push to the integration branches,
 # and on a weekly schedule (so a CVE published against an unchanged
 # dependency set is still detected).
@@ -15,8 +15,8 @@
 # Two steps with distinct purposes:
 #
 #   1. `Record pip-audit JSON output` -- writes the full audit result
-#      to JSON. Never fails. The output is the artifact a reviewer
-#      reads to understand what was found.
+#      to JSON. Findings do not fail this step; scan errors do. A reviewer
+#      can read the artifact to understand what was found.
 #
 #   2. `Enforce dependency security audit` -- runs the same audit and
 #      fails the job if any vulnerability is found. Accepted
@@ -38,13 +38,9 @@
 #
 # Scope:
 #
-#   pip-audit inspects the *installed environment*, not just the
-#   declared dependencies. This means it also audits pip, setuptools,
-#   and anything the runner image preinstalls. A CVE in a preinstalled
-#   tool is out of this repository's control to fix, and would need a
-#   `.security/pip-audit-ignores.txt` entry until the runner image is
-#   updated. This is rare but worth knowing when an audit fails on a
-#   package you did not install.
+#   Test the editable developer install and requirements.txt in fresh,
+#   separate Python 3.13 environments. Keep the audit tool outside the target
+#   environment so it does not affect resolution or the scanned inventory.
 #
 #   `--skip-editable` keeps the local editable install of `hueyos`
 #   itself out of the audit -- it has no published advisories.
@@ -91,9 +87,19 @@ env:
 
 jobs:
   pip-audit:
-    name: Dependency audit
+    name: ${{ matrix.check_name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - install: editable
+            check_name: Dependency audit
+            artifact: pip-audit-results
+          - install: requirements
+            check_name: Dependency audit (requirements.txt)
+            artifact: pip-audit-results-requirements
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,31 +109,46 @@ jobs:
         with:
           python-version: '3.13'
           cache: "pip"
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            constraints.txt
+            requirements.txt
 
-      - name: Install audit tooling and project dependencies
-        # `-c constraints.txt` so the audit scans the same pinned set
-        # a contributor gets from `make install-dev` and that a
-        # release ships with. Auditing against an unpinned resolver
-        # result would report CVEs in versions nobody actually uses.
-        #
-        # `pip-audit` is pinned so an upstream release cannot change
-        # the audit's behaviour without a commit in this repository.
+      - name: Install PortAudio headers for the full requirements profile
+        if: matrix.install == 'requirements'
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install 'pip-audit==2.8.0'
-          python -m pip install -c constraints.txt -e ".[dev]"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends portaudio19-dev
+
+      - name: Install target dependencies
+        env:
+          INSTALL_PATH: ${{ matrix.install }}
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/huey-target"
+          target="$RUNNER_TEMP/huey-target/bin/python"
+          "$target" -m pip install --upgrade pip
+          case "$INSTALL_PATH" in
+            editable) "$target" -m pip install -c constraints.txt -e '.[dev]' ;;
+            requirements) "$target" -m pip install -r requirements.txt ;;
+            *) printf 'Unknown install path: %s\n' "$INSTALL_PATH" >&2; exit 1 ;;
+          esac
+          "$target" -m pip check
+          site="$("$target" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          echo "AUDIT_SITE=$site" >> "$GITHUB_ENV"
+
+      - name: Install scanner separately
+        run: |
+          python -m venv "$RUNNER_TEMP/huey-auditor"
+          "$RUNNER_TEMP/huey-auditor/bin/python" -m pip install 'pip-audit==2.8.0'
+          echo "$RUNNER_TEMP/huey-auditor/bin" >> "$GITHUB_PATH"
 
       - name: Record pip-audit JSON output
-        # Diagnostic artifact. Never fails; the enforcement step
-        # below owns the pass/fail decision. The fallback write
-        # produces a valid-but-empty result set so the artifact
-        # upload never sees an empty directory, and so downstream
-        # consumers that parse the JSON do not crash.
-        if: always()
+        # Record findings even when the enforcement step will fail, but only
+        # when the target install and audit tool setup completed successfully.
         run: |
           set +e
-          pip-audit --format json --output pip-audit-results.json --skip-editable
+          pip-audit --path "$AUDIT_SITE" --format json --output pip-audit-results.json --skip-editable
           result=$?
           set -e
           # pip-audit uses 1 for known vulnerabilities; scanner errors
@@ -160,7 +181,7 @@ jobs:
             echo "Accepting ${#args[@]} known vulnerabilities from $ignore_file:"
             printf '  %s\n' "${args[@]}"
           fi
-          pip-audit --skip-editable "${args[@]}"
+          pip-audit --path "$AUDIT_SITE" --skip-editable "${args[@]}"
 
       - name: Upload pip-audit results
         # Only the JSON report is uploaded -- the ignore list is a
@@ -170,7 +191,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: pip-audit-results
+          name: ${{ matrix.artifact }}
           path: pip-audit-results.json
           if-no-files-found: error
           retention-days: 30

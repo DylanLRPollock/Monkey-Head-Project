@@ -23,8 +23,8 @@ starlette==1.10.0
 uvicorn==0.55.0
 pydantic==2.14.4
 pydantic-settings==2.16.3
-orjson==3.13.0
 aiosqlite==0.22.1
+opentelemetry-api==1.45.2
 cryptography==50.0.2
 
 # --- Local model / orchestration anchors (optional extras) ---
