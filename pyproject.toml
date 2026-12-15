@@ -76,7 +76,6 @@ dependencies = [
   "cryptography==50.0.2",
   "evdev==2.0.0; sys_platform == 'linux'",
   "fastapi==0.165.0",
-  "orjson==3.13.0",
   "packaging==26.4",
   "psutil==7.2.2",
   "pydantic==2.14.4",

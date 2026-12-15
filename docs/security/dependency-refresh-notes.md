@@ -21,3 +21,37 @@ live requirements files.
 | historical PyHuey freeze snapshot (redis) | mixed | moved to `archives\dependency-snapshots\pyhuey-known-good-with-redis-freeze.pip-snapshot` | `src\huey\platform\windows\huey\pyhuey\requirements-known-good-with-redis-freeze.txt` | critical/high/low duplicates | Historical reference manifest only; archiving avoids treating stale snapshot pins as active install requirements. | archive-only reference |
 | `Twisted` | `25.5.0` | no version change; resolved by snapshot archival | archived PyHuey freeze snapshots | high | GitHub suggested `26.4.0rc2`, but these files are historical references and should not be updated to a release-candidate pin just to silence duplicate alerts. | archive-only reference |
 | `Pygments` | `2.19.2` | no version change; resolved by snapshot archival | archived PyHuey freeze snapshots | low | Duplicate alert lived only in historical snapshots; no active runtime manifest retained the vulnerable pin. | archive-only reference |
+
+## December 15, 2026: audit both root installs
+
+The dependency security workflow independently installs and audits the
+Python 3.13 editable developer environment and the full root requirements
+environment. It keeps the scanner outside both targets and publishes
+separate reports. For local reproduction, create two fresh virtual
+environments, then in the corresponding environment use one of:
+
+```sh
+python -m pip install -c constraints.txt -e '.[dev]'
+python -m pip install -r requirements.txt
+```
+
+Run `python -m pip check` in each environment. On Debian/Ubuntu, the full
+requirements profile builds PyAudio and needs `portaudio19-dev` and the
+usual Python/C build tools. Audit the installed environments, not just the
+declared pins, to catch dependencies pulled in by other packages.
+
+- Remove the unused direct `orjson` dependency (four advisories without a
+  patched release). Update the LangChain/LangSmith stack so the full install
+  does not pull it back in, and remove the inactive Chroma adapter and
+  ChromaDB from the root requirements.
+- Update PyJWT, NLTK, LiteLLM and Brotli and align the conflicting root
+  pins. Remediate additional findings from resolving the full environment
+  rather than adding scanner exceptions.
+- Keep ComfyUI CLI in its existing opt-in extra, not the full requirements
+  baseline: the CLI's semver cap currently excludes the patched semver.
+  The legacy Twitter reader remains in the separate `ml` extra; its Tweepy
+  dependency does not yet accept patched OAuthLib. Neither extra receives a
+  clean bill of health from the two root audits.
+- Remove inactive Paramiko, xAI SDK and HTTPX SOCKS pins from the full
+  requirements snapshot. No active runtime imports require those direct
+  entries. This does not update separate legacy or standalone installations.
