@@ -12,32 +12,32 @@
 # The pip pin is constraint-only to avoid pip pin/self-upgrade conflicts.
 #
 # --- Packaging / installer toolchain ---
-pip==26.3
+pip==26.3.1
 setuptools==84.2.1
 wheel==0.48.0
-uv==0.13.10
+uv==0.13.15
 
 # --- Core API / runtime anchors ---
-fastapi==0.165.0
+fastapi==0.168.0
 starlette==1.10.0
-uvicorn==0.55.0
+uvicorn==0.56.0
 pydantic==2.14.4
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
 aiosqlite==0.22.1
-opentelemetry-api==1.45.2
+opentelemetry-api==1.46.1
 cryptography==50.0.2
 
 # --- Local model / orchestration anchors (optional extras) ---
-ollama==0.6.3
+ollama==0.6.5
 comfy-cli==1.32.0
 faster-whisper==1.2.1
-transformers==5.24.1
+transformers==5.27.1
 
 # --- Developer / QA anchors ---
 pytest==9.2.0
 pytest-cov==7.1.0
-ruff==0.17.6
-black==26.10.1
+ruff==0.17.7
+black==26.12.0
 isort==9.0.2
 mypy==2.4.1
 pre-commit==4.7.0
