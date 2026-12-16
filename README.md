@@ -130,6 +130,27 @@ The **Walnut** is Huey's replaceable local model service, not an unrestricted co
 - **Audio:** Whisper/faster-whisper transcription is a useful candidate auxiliary task for the existing V100; live HueyOS integration remains unqualified.
 - **Video, vision, TTS and other model backends:** optional research, not core capabilities already proven.
 
+#### Install upstream PyGPT on an operator workstation
+
+The official [PyGPT desktop application](https://pypi.org/project/pygpt-net/2.9.1/)
+is pinned in [`requirements-pygpt.txt`](requirements-pygpt.txt). Install it in
+its own Python 3.13 virtual environment. HueyOS's headless install does not
+require it. Do not combine the two requirements files or apply HueyOS's
+`constraints.txt` to the PyGPT environment: PyGPT 2.9.1 requires
+`packaging>=25.0,<26.0`, while HueyOS pins `packaging==26.4`.
+
+```bash
+pygpt_env="$HOME/.local/opt/huey-pygpt-2.9.1"
+python3.13 -m venv "$pygpt_env"
+"$pygpt_env/bin/python" -m pip install -r requirements-pygpt.txt
+"$pygpt_env/bin/python" -m pip check
+PYGPT_EXECUTABLE="$pygpt_env/bin/pygpt" huey-pygpt doctor
+```
+
+Run `huey-pygpt doctor` from your HueyOS environment. If PyAudio must build
+from source, install the PortAudio development headers (on Debian/Ubuntu,
+`portaudio19-dev`) and matching Python development headers first.
+
 ### Banana Brain
 
 [Banana Brain](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki/Banana-Brain) is the foundation for shared GPU/CPU resource management: job records, quotas/reservations, telemetry, priorities, watchdogs and adapters. **V223 locates orchestration as a portable HueyOS core service, not a privilege of the i9's GUI.** Existing single-host code does not prove authenticated multi-node allocation, exactly-once side effects, live failover, cross-node state recovery or a qualified shared-Walnut schedule.
