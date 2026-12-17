@@ -5,6 +5,10 @@ Tap **Record**, speak, then tap **Stop & transcribe**. Use **Copy text** when
 you want to move the transcript to another app. New takes append; **Clear text**
 clears the editor. Closing the app discards the editor contents.
 
+The window opens full screen at the display's current size and orientation.
+Tap **Window mode**, or use **Escape** or **F11**, to leave full screen. The
+live microphone meter shows a clipping warning if the capture hits full scale.
+
 Audio is handled locally and normally removed after each take. This prototype
 does not connect to Huey Core, use PyGPT, send transcripts, or replace the OS.
 The built-in Legion mic has been tested. Choose the active mic in GNOME
@@ -64,6 +68,6 @@ sudo apt install ca-certificates cmake curl git build-essential
   whisper.cpp converts it during decoding. The app checks for usable audio
   after an intentional stop, even if the recorder returns a nonzero code.
 
-A live input meter with a clipping indicator would make microphone problems
-easier to spot. Keep network requests, model controls and external displays out
-of the recorder until the local experience is reliable.
+On the Legion, also check that the app fills the portrait display and that
+the meter responds while speaking. Keep network requests, model controls and
+external displays out of the recorder until the local experience is reliable.
