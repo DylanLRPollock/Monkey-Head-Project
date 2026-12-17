@@ -1,6 +1,6 @@
 # Huey VRAM for GNOME 48
 
-The [Huey VRAM extension](../../deploy/gnome-shell/huey-vram@dlrp.ca/) is an
+The [Huey VRAM extension](https://github.com/DylanLRPollock/Monkey-Head-Project/tree/main/deploy/gnome-shell/huey-vram%40dlrp.ca/) is an
 optional workstation component, not a system service or a project-wide GPU
 requirement. Its green eight-segment bar shows the share of VRAM used. The
 dropdown shows exact capacity, V100 core and HBM temperatures, Qwen, Whisper, and Kokoro switches, an Ollama model inventory, and a read-only
@@ -47,7 +47,7 @@ out of the way, restore the backup and sign in again.
   a compatible worker at `~/.local/share/huey/whisper-worker/worker.py` with
   `status` and graceful `unload` commands. The switch checks for 5 GiB free
   before starting the worker. This extension does not install the worker,
-  download weights, or change PyGPT's recording or auto-send settings. Without
+  download weights, or change the desktop client's recording or auto-send settings. Without
   the worker, the VRAM and temperature readouts still work.
 
 - **Kokoro Voice** is optional. It expects the local systemd user unit

@@ -7,6 +7,7 @@ This site provides project documentation for HueyOS and PyHuey integration work.
    :maxdepth: 2
    :caption: Core Docs
 
+   architecture/current-lab-and-core.md
    development/v101.1-namespace-migration.md
    development/tooling-config-map.md
    development/config-reference-audit-2026-11-08.md
