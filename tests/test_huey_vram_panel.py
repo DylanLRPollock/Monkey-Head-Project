@@ -93,3 +93,55 @@ class PanelBackendTest(unittest.TestCase):
         with patch.dict(self.backend, run=run, status=status):
             reply = self.handle("whisper", "load")
         self.assertEqual(reply["notice"], "Needs at least 5 GiB free")
+
+
+class PanelWorkloadTest(unittest.TestCase):
+    def test_inventory_keeps_only_valid_tags_and_sizes(self):
+        inventory = runpy.run_path(str(BACKEND.with_name("workload-status.py")))
+        self.assertEqual(
+            inventory["rows"](
+                [
+                    {"name": "model:1", "size_vram": 1024},
+                    {"model": "model:2", "size_vram": True},
+                    {"name": "bad\ntag"},
+                    None,
+                ]
+            ),
+            {"model:1": 1024, "model:2": None},
+        )
+
+    def test_clear_only_targets_the_managed_ollama_models(self):
+        unload = runpy.run_path(str(BACKEND.with_name("free-vram.py")))["ollama_unload"]
+        api = MagicMock()
+        with patch.dict(
+            unload.__globals__,
+            api=api,
+            resident=MagicMock(
+                side_effect=[
+                    {"qwen3.6:35b", "embeddinggemma:latest", "other"},
+                    {"other"},
+                ]
+            ),
+        ):
+            self.assertEqual(unload(), ([], 1))
+        self.assertEqual(
+            {call.args[1]["model"] for call in api.call_args_list},
+            {"qwen3.6:35b", "embeddinggemma:latest"},
+        )
+        self.assertTrue(
+            all(
+                call.args[0] == "/api/generate" and call.args[1]["keep_alive"] == 0
+                for call in api.call_args_list
+            )
+        )
+
+    def test_kokoro_load_respects_the_shared_thermal_guard(self):
+        panel = runpy.run_path(str(BACKEND.with_name("kokoro-voice.py")))["panel"]
+        ctl = MagicMock()
+        guard = MagicMock(return_value="Load paused · Core 81°C / HBM 75°C")
+        with (
+            patch("runpy.run_path", return_value={"load_block_reason": guard}),
+            patch.dict(panel.__globals__, ctl=ctl),
+        ):
+            self.assertEqual(panel("load")["state"], "off")
+        ctl.assert_not_called()

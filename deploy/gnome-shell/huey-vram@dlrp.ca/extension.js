@@ -51,6 +51,107 @@ function modelView(m) {
     return {known, action, info, detail};
 }
 
+// A loaded runner can be idle or busy; /api/ps does not tell us which.
+function workloadView(data) {
+    const loaded = data?.loaded;
+    const installed = data?.installed;
+    const isList = x => x && typeof x === 'object' && !Array.isArray(x);
+    const ready = isList(loaded);
+    const local = isList(installed);
+    const entries = new Set([
+        ...Object.keys(ready ? loaded : {}),
+        ...Object.keys(local ? installed : {}),
+    ]);
+    const tags = [...entries].sort((a, b) =>
+        Number(ready && Object.hasOwn(loaded, b)) -
+        Number(ready && Object.hasOwn(loaded, a)) || a.localeCompare(b));
+    const rows = tags.slice(0, 15).map(tag => {
+        const active = ready && Object.hasOwn(loaded, tag);
+        const vram = active ? loaded[tag] : null;
+        let state = !ready ? 'Load state unknown' : 'Not loaded';
+        if (active)
+            state = vram === 0 ? 'Loaded · 0 GiB VRAM' :
+                Number.isFinite(vram) && vram > 0 ?
+                    'Loaded · ' + (vram / (2 ** 30)).toFixed(1) + ' GiB VRAM' :
+                    'Loaded · VRAM unknown';
+        const name = tag.length > 36 ? tag.slice(0, 35) + '…' : tag;
+        return name + '  |  ' + state;
+    });
+    if (tags.length > rows.length)
+        rows.push('+' + (tags.length - rows.length) + ' more models');
+    if (!rows.length)
+        rows.push(ready && local ? 'No models found' : 'Model list unavailable');
+    const comfy = data?.comfy;
+    const queueKnown = Number.isSafeInteger(comfy?.running) && comfy.running >= 0 &&
+        Number.isSafeInteger(comfy?.queued) && comfy.queued >= 0;
+    return {
+        summary: ready ? Object.keys(loaded).length + ' loaded' : 'Unavailable',
+        rows,
+        comfy: !queueKnown ? 'Unavailable' :
+            comfy.running || comfy.queued ? comfy.running + ' running / ' + comfy.queued + ' queued' :
+            'Queue empty',
+    };
+}
+
+const GAMING_RELEASE = String.raw`"""Ask a verified Ollama version to release only known Huey models when idle."""
+import json
+import urllib.request
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **kw):
+        return None
+
+def call(path, data=None):
+    body = None if data is None else json.dumps(data).encode()
+    req = urllib.request.Request('http://127.0.0.1:11434' + path, data=body,
+                                 headers={'Content-Type': 'application/json'})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    with opener.open(req, timeout=1.1) as response:
+        content = response.read(1_048_577)
+    if len(content) > 1_048_576:
+        raise ValueError('oversize response')
+    return json.loads(content)
+
+def loaded():
+    items = call('/api/ps')['models']
+    if not isinstance(items, list):
+        raise ValueError('bad model list')
+    return {x.get('model') or x.get('name') for x in items if isinstance(x, dict)}
+
+def release():
+    # This release defers expiry until all active references are complete.
+    targets = ('qwen3.6:35b', 'embeddinggemma:latest')
+    errors = (OSError, ValueError, TypeError, KeyError, AttributeError)
+    try:
+        if call('/api/version').get('version') != '0.40.21':
+            return 'Ollama unchanged · unverified version'
+        present = loaded()
+    except errors:
+        return 'Ollama unchanged · status unavailable'
+    targets = [tag for tag in targets if tag in present]
+    if not targets:
+        return 'No Huey Ollama models loaded'
+    accepted = []
+    for tag in targets:
+        try:
+            reply = call('/api/generate', {'model': tag, 'prompt': '', 'keep_alive': 0, 'stream': False})
+            if reply.get('done_reason') == 'unload':
+                accepted.append(tag)
+        except errors:
+            continue
+    if len(accepted) != len(targets):
+        return 'Ollama release not fully confirmed'
+    try:
+        if any(tag in loaded() for tag in accepted):
+            return 'Ollama release requested · waiting for idle'
+    except errors:
+        return 'Ollama release requested · status unavailable'
+    return 'Huey Ollama models released'
+
+if __name__ == '__main__':
+    print(json.dumps(release()))
+`;
+
 export default class HueyVram extends Extension {
     enable() {
         const session = this._session = {};
@@ -81,6 +182,7 @@ export default class HueyVram extends Extension {
         Main.panel.addToStatusArea(this.uuid, this._indicator, 0, 'right');
 
         const menu = this._indicator.menu;
+        this._buildPurge(menu);
         const header = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
         const column = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL, x_expand: true, style: 'spacing: 6px;',
@@ -98,18 +200,47 @@ export default class HueyVram extends Extension {
         temps.add_child(this._temperature);
         temps.add_child(this._memoryTemperature);
         column.add_child(temps);
+        const gauge = new St.BoxLayout({style: 'spacing: 3px;', x_expand: true});
+        this._detailCells = Array.from({length: 16}, () => {
+            const cell = new St.Widget({x_expand: true,
+                style: 'height: 4px; border-radius: 2px; background-color: rgba(134,249,134,0.19);'});
+            gauge.add_child(cell);
+            return cell;
+        });
+        column.insert_child_at_index(gauge, 1);
         header.add_child(column);
         menu.addMenuItem(header);
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this._addSection(menu, 'MODEL CONTROLS');
         this._rows = {
             qwen: this._addModel(menu, 'qwen', 'Qwen 35B'),
             whisper: this._addModel(menu, 'whisper', 'Whisper large-v3'),
+            kokoro: this._addModel(menu, 'kokoro', 'Kokoro Voice'),
         };
         this._embeddingRow = new PopupMenu.PopupMenuItem('EmbeddingGemma',
             {reactive: false, can_focus: false});
         menu.addMenuItem(this._embeddingRow);
+        this._addSection(menu, 'WORKLOAD STATUS');
+        this._modelInventory = new PopupMenu.PopupSubMenuMenuItem('Ollama models');
+        this._inventoryStatus = this._statusLabel();
+        const labelIndex = this._modelInventory.get_children().indexOf(this._modelInventory.label);
+        this._modelInventory.label.x_expand = true;
+        this._modelInventory.insert_child_at_index(this._inventoryStatus, labelIndex + 1);
+        menu.addMenuItem(this._modelInventory);
+        const comfy = new PopupMenu.PopupMenuItem('ComfyUI', {reactive: false, can_focus: false});
+        comfy.label.x_expand = true;
+        this._comfyStatus = this._statusLabel();
+        comfy.add_child(this._comfyStatus);
+        menu.addMenuItem(comfy);
+        this._workloadKey = null;
+        this._showWorkloads(null);
+        this._syncGamingMode();
         this._renderModels();
         menu.connect('open-state-changed', (_menu, open) => {
+            if (!open && this._purgeArmed) {
+                this._purgeArmed = false;
+                this._purgeButton.label = 'Clear VRAM';
+                this._purgeNote.hide();
+            }
             if (open) {
                 this._refreshMemory();
                 this._refreshModels();
@@ -122,12 +253,218 @@ export default class HueyVram extends Extension {
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
             if (this._session !== session)
                 return GLib.SOURCE_REMOVE;
+            this._syncGamingMode();
             this._refreshMemory();
             this._refreshHbm();
-            if (menu.isOpen && GLib.get_monotonic_time() - this._lastPoll >= 6_000_000)
+            const now = GLib.get_monotonic_time();
+            const verifying = this._clearFollowUntil > now;
+            if ((menu.isOpen || verifying) &&
+                now - this._lastPoll >= (verifying ? 1_500_000 : 6_000_000))
                 this._refreshModels();
+            if (this._clearFollowUntil && !verifying)
+                this._updateClearReport();
             return GLib.SOURCE_CONTINUE;
         });
+    }
+
+    _statusLabel() {
+        return new St.Label({text: '', x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.CENTER, style: 'font-size: 0.85em;'});
+    }
+
+    _addSection(menu, text) {
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const row = new PopupMenu.PopupMenuItem(text, {reactive: false, can_focus: false});
+        row.label.set_style('font-size: 0.75em; font-weight: bold;');
+        row.set_style('padding-top: 2px; padding-bottom: 2px;');
+        menu.addMenuItem(row);
+    }
+
+    _buildPurge(menu) {
+        this._purgeArmed = false;
+        this._purgeWorking = false;
+        this._readEpoch = 0;
+        this._clearFollowUntil = 0;
+        this._modeFile = Gio.File.new_for_path(
+            GLib.build_filenamev([GLib.get_user_runtime_dir(), 'huey-gaming-mode']));
+        this._gamingMode = false;
+        const row = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        const group = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true, style: 'spacing: 6px;'});
+        this._purgeButton = new St.Button({label: 'Clear VRAM', style_class: 'button',
+            x_expand: true, x_align: Clutter.ActorAlign.START, reactive: true,
+            can_focus: true, style: 'font-size: 0.88em; padding: 3px 10px;'});
+        this._purgeNote = new St.Label({text: '', visible: false,
+            style: 'font-size: 0.85em;'});
+        const actions = new St.BoxLayout({x_expand: true, style: 'spacing: 6px;'});
+        this._gamingButton = new St.Button({label: 'Gaming Mode', style_class: 'button',
+            x_expand: true, reactive: true, can_focus: true,
+            style: 'font-size: 0.88em; padding: 3px 10px;'});
+        this._purgeButton.x_align = Clutter.ActorAlign.FILL;
+        this._gamingNote = new St.Label({text: 'New model loads paused in this panel.',
+            visible: false, style: 'font-size: 0.85em;'});
+        this._gamingFree = new St.Label({text: '', visible: false,
+            style: 'font-size: 0.85em;'});
+        actions.add_child(this._purgeButton);
+        actions.add_child(this._gamingButton);
+        group.add_child(actions);
+        group.add_child(this._gamingNote);
+        group.add_child(this._gamingFree);
+        group.add_child(this._purgeNote);
+        this._gamingButton.connect('clicked', () => {
+            if (this._mutation || this._gamingJob)
+                return;
+            try {
+                if (this._modeFile.query_exists(null))
+                    this._modeFile.delete(null);
+                else
+                    GLib.file_set_contents(this._modeFile.get_path(), 'on\n');
+            } catch (error) {
+                Main.notify('Huey VRAM', 'Could not change Gaming Mode.');
+                logError(error, 'Huey Gaming Mode');
+                return;
+            }
+            this._syncGamingMode();
+            if (this._gamingMode) {
+                this._gamingNote.text = 'Checking what Ollama can release…';
+                this._refreshMemory();
+                this._releaseGamingOllama();
+            }
+            if (this._purgeArmed) {
+                this._purgeArmed = false;
+                this._purgeButton.label = 'Clear VRAM';
+                this._purgeNote.hide();
+            }
+            this._renderModels();
+        });
+        row.add_child(group);
+        menu.addMenuItem(row);
+        this._purgeButton.connect('clicked', () => {
+            if (this._mutation || this._purgeWorking)
+                return;
+            if (!this._purgeArmed) {
+                this._purgeArmed = true;
+                this._purgeButton.label = 'Confirm unload';
+                this._purgeNote.text = 'Finish chats, indexing and transcription first.\nClose this menu to cancel.';
+                this._purgeNote.show();
+                return;
+            }
+            this._freeHueyVram();
+        });
+    }
+
+    _releaseGamingOllama() {
+        const session = this._session;
+        const finish = note => {
+            if (this._session !== session)
+                return;
+            this._gamingJob = null;
+            this._gamingNote.text = note;
+            this._refreshMemory();
+            this._refreshModels();
+            this._renderModels();
+        };
+        const unavailable = 'Ollama release not confirmed';
+        try {
+            const job = Gio.Subprocess.new(['/usr/bin/timeout', '-k', '1s', '7s',
+                '/usr/bin/python3', '-c', GAMING_RELEASE],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+            this._gamingJob = job;
+            job.communicate_utf8_async(null, null, (proc, res) => {
+                let note = unavailable;
+                try {
+                    const [, stdout] = proc.communicate_utf8_finish(res);
+                    if (proc.get_successful()) {
+                        const value = JSON.parse(stdout);
+                        if (typeof value === 'string')
+                            note = value;
+                    }
+                } catch (_) {}
+                finish(note);
+            });
+        } catch (_) {
+            finish(unavailable);
+        }
+    }
+
+    _syncGamingMode() {
+        const active = this._modeFile.query_exists(null);
+        if (active === this._gamingMode)
+            return;
+        this._gamingMode = active;
+        this._gamingButton.label = active ? 'Gaming Mode: On' : 'Gaming Mode';
+        this._gamingNote.visible = active;
+        if (this._gamingFree)
+            this._gamingFree.visible = active;
+        this._renderModels();
+    }
+
+    _freeHueyVram() {
+        const session = this._session;
+        this._purgeArmed = false;
+        this._purgeWorking = true;
+        this._mutation = 'purge';
+        this._readEpoch++;
+        this._workloadJob = null;
+        this._clearFollowUntil = 0;
+        for (const m of Object.values(this._rows)) {
+            // A read from before the clear cannot tell us what is loaded afterward.
+            m.job = null;
+            m.notice = '';
+            m.data = {state: 'unknown', label: 'Checking…'};
+        }
+        this._purgeButton.label = 'Clearing…';
+        this._purgeButton.reactive = false;
+        this._purgeNote.hide();
+        this._renderModels();
+        const finish = data => {
+            if (this._session !== session)
+                return;
+            this._purgeWorking = false;
+            this._mutation = null;
+            this._purgeButton.label = 'Clear VRAM';
+            this._purgeButton.reactive = true;
+            this._clearPriorNote = data.note || '';
+            this._clearFollowUntil = GLib.get_monotonic_time() + 20_000_000;
+            this._purgeNote.text = 'Verifying current model state…';
+            this._purgeNote.show();
+            this._renderModels();
+            this._refreshMemory();
+            this._refreshModels();
+        };
+        const error = {memory: 'Could not verify unload'};
+        try {
+            const job = Gio.Subprocess.new(['/usr/bin/timeout', '-k', '2s', '290s',
+                '/usr/bin/python3', this.dir.get_child('free-vram.py').get_path(), '--confirmed'],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+            job.communicate_utf8_async(null, null, (proc, res) => {
+                let data = error;
+                try {
+                    const [, stdout] = proc.communicate_utf8_finish(res);
+                    if (proc.get_successful())
+                        data = JSON.parse(stdout);
+                } catch (_) {}
+                finish(data);
+            });
+        } catch (_) {
+            finish(error);
+        }
+    }
+
+    _updateClearReport() {
+        if (!this._clearFollowUntil)
+            return;
+        const states = Object.values(this._rows).map(m => m.data.state);
+        const embedding = Object.hasOwn(this._rows.qwen.data, 'embedding_vram');
+        if (states.every(state => state === 'off') && !embedding) {
+            this._purgeNote.text = 'Managed Huey models are off.';
+            this._clearFollowUntil = 0;
+        } else if (GLib.get_monotonic_time() >= this._clearFollowUntil) {
+            this._purgeNote.text = this._clearPriorNote ?
+                'Clear not fully verified.\n' + this._clearPriorNote :
+                'Clear not fully verified. Check the model rows.';
+            this._clearFollowUntil = 0;
+        }
     }
 
     _addModel(menu, key, name) {
@@ -150,18 +487,29 @@ export default class HueyVram extends Extension {
         const m = {row, info, detail, retry, retryText, name,
             data: {state: 'unknown', label: 'Checking…'}};
         row.connect('toggled', (_row, on) => {
-            if (m.syncing)
-                return;
             const prior = m.data.state;
-            this._renderModels(); // Undo GNOME’s optimistic visual flip.
-            if (!this._mutation && !m.job &&
-                ((on && prior === 'off') || (!on && prior === 'on')))
-                this._request(key, on ? 'load' : 'unload');
+            if (m.syncing || m.clickQueued || this._mutation ||
+                (m.job && m.activeAction !== 'status') ||
+                (on ? prior !== 'off' : prior !== 'on') ||
+                (on && this._gamingMode))
+                return;
+            const session = this._session;
+            m.clickQueued = true;
+            GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                m.clickQueued = false;
+                if (this._session === session && m.data.state === prior) {
+                    const action = on ? 'load' : 'unload';
+                    console.log(`huey-vram: clicked ${key} ${action}`);
+                    this._request(key, action);
+                }
+                return GLib.SOURCE_REMOVE;
+            });
         });
         return m;
     }
 
     _renderModels() {
+        this._gamingButton.reactive = !this._mutation && !this._gamingJob;
         const qwen = this._rows.qwen.data;
         const present = Object.hasOwn(qwen, 'embedding_vram');
         const bytes = qwen.embedding_vram;
@@ -176,46 +524,103 @@ export default class HueyVram extends Extension {
             const view = modelView(m);
             m.syncing = true;
             try {
-                m.row.setToggleState(m.data.state === 'on');
-                m.row.setStatus(m.busy ?? (view.known ? null : '…'));
-                m.row.setSensitive(view.known && !this._mutation && !m.job);
+                const on = m.data.state === 'on';
+                if (!m.clickQueued && !m.row._switch?._dragging && m.row.state !== on)
+                    m.row.setToggleState(on);
+                m.row.setSensitive(view.known && !this._mutation && (!m.job || m.activeAction === 'status') &&
+                    (!this._gamingMode || m.data.state === 'on'));
             } finally {
                 m.syncing = false;
             }
-            m.info.text = view.info;
-            m.info.visible = Boolean(view.info);
+            m.info.text = m.busy || (view.known ? (view.info ||
+                (m.data.state === 'on' ? 'On' : 'Off')) : 'Checking…');
+            m.info.visible = Boolean(m.info.text);
             m.row.visible = !view.action;
             m.retry.visible = Boolean(view.action);
             m.retryText.text = view.action;
             m.retry.accessible_name = m.name + ': ' + view.action;
-            m.retry.setSensitive(Boolean(view.action) && !this._mutation && !m.job);
+            m.retry.setSensitive(Boolean(view.action) && !this._mutation && !m.job &&
+                (!this._gamingMode || m.data.action !== 'start'));
             m.detail.label.text = view.detail;
             m.detail.visible = Boolean(view.detail);
         }
     }
 
+    _showWorkloads(data) {
+        const view = workloadView(data);
+        const key = JSON.stringify(view);
+        if (this._workloadKey === key)
+            return;
+        this._workloadKey = key;
+        this._inventoryStatus.text = view.summary;
+        this._modelInventory.menu.removeAll();
+        for (const label of view.rows)
+            this._modelInventory.menu.addMenuItem(new PopupMenu.PopupMenuItem(label,
+                {reactive: false, can_focus: false}));
+        this._comfyStatus.text = view.comfy;
+    }
+
+    _refreshWorkloads() {
+        if (this._workloadJob)
+            return;
+        const session = this._session;
+        const epoch = this._readEpoch;
+        try {
+            const job = Gio.Subprocess.new(['/usr/bin/timeout', '4s', '/usr/bin/python3',
+                this.dir.get_child('workload-status.py').get_path()],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+            this._workloadJob = job;
+            job.communicate_utf8_async(null, null, (proc, res) => {
+                let data = null;
+                try {
+                    const [, stdout] = proc.communicate_utf8_finish(res);
+                    if (proc.get_successful())
+                        data = JSON.parse(stdout);
+                } catch (_) {}
+                if (this._session !== session || epoch !== this._readEpoch)
+                    return;
+                this._workloadJob = null;
+                this._showWorkloads(data);
+            });
+        } catch (_) {
+            this._workloadJob = null;
+            this._showWorkloads(null);
+        }
+    }
+
     _refreshModels() {
+        this._syncGamingMode();
         this._lastPoll = GLib.get_monotonic_time();
+        this._refreshWorkloads();
         if (!this._mutation)
             for (const key of Object.keys(this._rows))
                 this._request(key, 'status');
     }
 
     _request(key, action) {
+        this._syncGamingMode();
         const m = this._rows[key];
-        if (m.job || this._mutation)
+        if ((m.job && (action === 'status' || m.activeAction !== 'status')) || this._mutation ||
+            (this._gamingMode && (action === 'load' || action === 'start')))
             return;
         const session = this._session;
         const mutating = action !== 'status';
+        const epoch = this._readEpoch;
+        const requestId = (m.requestId ?? 0) + 1;
+        m.requestId = requestId;
+        m.activeAction = action;
         if (mutating) {
+            this._clearFollowUntil = 0;
+            this._purgeNote.hide();
             this._mutation = key;
             m.busy = {load: 'Loading…', unload: 'Unloading…', start: 'Starting…'}[action];
             m.notice = '';
         }
         const finish = data => {
-            if (this._session !== session)
+            if (this._session !== session || m.requestId !== requestId || (!mutating && epoch !== this._readEpoch))
                 return;
             m.job = null;
+            m.activeAction = null;
             m.busy = null;
             if (mutating) {
                 this._mutation = null;
@@ -224,11 +629,13 @@ export default class HueyVram extends Extension {
             }
             m.data = data;
             this._renderModels();
+            this._updateClearReport();
         };
         const unavailable = {state: 'unknown', label: 'Status unavailable', action: 'status'};
         try {
             const job = new Gio.Subprocess({
-                argv: ['/usr/bin/python3', this.dir.get_child('panel-backend.py').get_path(), key, action],
+                argv: [...(mutating ? [] : ['/usr/bin/timeout', '-k', '1s', '10s']),
+                    '/usr/bin/python3', this.dir.get_child(key === 'kokoro' ? 'kokoro-voice.py' : 'panel-backend.py').get_path(), ...(key === 'kokoro' ? [action] : [key, action])],
                 flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE,
             });
             job.init(null);
@@ -250,7 +657,9 @@ export default class HueyVram extends Extension {
         }
     }
 
-    _displayMemory(used, total, tempC) {
+    _displayMemory(used, total, tempC, free) {
+        this._gamingFree.text = Number.isFinite(free) && free >= 0 ?
+            (free / 1024).toFixed(1) + ' GiB VRAM free' : 'Free VRAM unavailable';
         this._coreC = tempC;
         this._paintThermals();
         const ok = Number.isFinite(used) && Number.isFinite(total) && total > 0 && used >= 0;
@@ -261,6 +670,10 @@ export default class HueyVram extends Extension {
             cell.set_style('width: 6px; height: 8px; border-radius: 2px; background-color: ' +
                 (i < full ? '#86f986' : '#325036') + ';');
         });
+        const detailFull = Math.floor(ratio * this._detailCells.length);
+        this._detailCells.forEach((cell, i) => cell.set_style(
+            'height: 4px; border-radius: 2px; background-color: ' +
+            (i < detailFull ? '#86f986' : 'rgba(134,249,134,0.19)') + ';'));
         this._capacity.text = ok ? (used/1024).toFixed(1) + ' / ' +
             (total/1024).toFixed(0) + ' GiB' : 'VRAM —';
     }
@@ -318,21 +731,21 @@ export default class HueyVram extends Extension {
         const session = this._session;
         try {
             const job = Gio.Subprocess.new(['/usr/bin/timeout', '-k', '1s', '4s', '/usr/bin/nvidia-smi',
-                '--query-gpu=name,memory.used,memory.total,temperature.gpu', '--format=csv,noheader,nounits'],
+                '--query-gpu=name,memory.used,memory.total,temperature.gpu,memory.free', '--format=csv,noheader,nounits'],
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
             this._gpuJob = job;
             job.communicate_utf8_async(null, null, (proc, res) => {
                 if (this._session !== session)
                     return;
                 this._gpuJob = null;
-                let used, total, tempC;
+                let used, total, tempC, free;
                 try {
                     const [, stdout] = proc.communicate_utf8_finish(res);
                     const row = proc.get_successful() ? stdout.split('\n').find(s => s.includes('V100')) : null;
                     if (row)
-                        [, used, total, tempC] = row.split(',').map(s => Number.parseFloat(s.trim()));
+                        [, used, total, tempC, free] = row.split(',').map(s => Number.parseFloat(s.trim()));
                 } catch (_) {}
-                this._displayMemory(used, total, tempC);
+                this._displayMemory(used, total, tempC, free);
             });
         } catch (_) {
             this._gpuJob = null;
@@ -354,6 +767,10 @@ export default class HueyVram extends Extension {
         this._hbmJob = this._hbm = null;
         this._coreC = undefined;
         this._embeddingRow = null;
+        this._workloadJob = this._modelInventory = this._inventoryStatus = this._comfyStatus = null;
+        this._detailCells = null;
+        this._modeFile = null;
+        this._gamingButton = this._gamingNote = this._gamingFree = this._gamingJob = null;
         this._indicator = this._label = this._rows = this._capacity = null;
     }
 }
