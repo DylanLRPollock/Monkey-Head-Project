@@ -74,6 +74,42 @@ class ConsoleTests(unittest.TestCase):
         self.console.spawn.assert_not_called()
         self.assertIn("too short", self.console.finish.call_args.args[1])
 
+    def test_truncated_wave_after_minimum_length_does_not_start_whisper(self):
+        write_wave(self.wav)
+        self.wav.write_bytes(self.wav.read_bytes()[:-4])
+        self.stopped_recorder(0)
+        self.assertFalse(self.console.tick())
+        self.console.spawn.assert_not_called()
+        self.assertIn("declared length", self.console.finish.call_args.args[1])
+
+    def test_final_scan_flags_clipping_even_if_no_poll_saw_it(self):
+        write_wave(self.wav)
+        audio = self.wav.read_bytes()
+        self.wav.write_bytes(audio[:-4] + struct.pack("<hh", 32767, 0))
+        self.stopped_recorder(0)
+        self.assertTrue(self.console.tick())
+        self.assertTrue(self.console.clipped)
+        self.console.clip_label.set_text.assert_called_once()
+        self.console.meter.add_css_class.assert_not_called()
+
+    def test_stop_does_not_accept_recorder_already_exited(self):
+        write_wave(self.wav)
+        self.stopped_recorder(1)
+        self.console.phase = "record"
+        self.console.log_tail = Mock(return_value="Device disconnected")
+        self.console.stop_record()
+        self.console.job.send_signal.assert_not_called()
+        self.assertEqual(self.console.phase, "record")
+        self.assertFalse(self.console.tick())
+        self.console.spawn.assert_not_called()
+        self.console.finish.assert_called_once_with(
+            "Microphone stopped unexpectedly", "Device disconnected"
+        )
+
+    def test_exactly_half_a_second_of_pcm_is_accepted(self):
+        write_wave(self.wav, frames=24000)
+        self.assertFalse(self.app["inspect_wav"](self.wav))
+
     def test_bad_format_is_rejected(self):
         write_wave(self.wav, rate=16000, channels=1)
         with self.assertRaisesRegex(ValueError, "Expected stereo"):
