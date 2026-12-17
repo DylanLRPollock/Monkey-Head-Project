@@ -126,16 +126,109 @@ class Console(Gtk.ApplicationWindow):
         self.problem = ""
         self.clipped = False
         self.connect("close-request", self.close_console)
+        self.add_css_class("huey-console")
 
         css = Gtk.CssProvider()
         css.load_from_data(b"""
-            .huey-title { font-size: 32pt; font-weight: 700; }
-            .huey-kicker { font-weight: 800; letter-spacing: 2px; }
-            .huey-action { font-size: 17pt; font-weight: 700; }
-            .huey-transcript { font-size: 16pt; }
-            .huey-meter trough, .huey-meter progress { min-height: 9px; }
-            .huey-meter.overload progress { background-color: #e66100; }
-            .huey-level-label { font-size: 10pt; }
+            window.huey-console {
+                background-color: #0b100d;
+                color: #e6efe8;
+            }
+            .huey-console .huey-title {
+                color: #f3fbf4;
+                font-size: 34pt;
+                font-weight: 700;
+            }
+            .huey-console .huey-kicker {
+                color: #84e3a1;
+                font-family: monospace;
+                font-size: 11pt;
+                font-weight: 700;
+                letter-spacing: 2px;
+            }
+            .huey-console .huey-section {
+                color: #b0d5b9;
+                font-family: monospace;
+                font-size: 11pt;
+                font-weight: 700;
+                letter-spacing: 1px;
+            }
+            .huey-console .huey-muted { color: #a3b6a8; }
+            .huey-console .huey-divider {
+                min-height: 1px;
+                background-color: #284033;
+            }
+            .huey-console .huey-panel {
+                padding: 14px;
+                border: 1px solid #284033;
+                border-radius: 12px;
+                background-color: #111b15;
+            }
+            .huey-console button.huey-secondary {
+                color: #dfece2;
+                background: #18251d;
+                border: 1px solid #355041;
+                border-radius: 10px;
+                box-shadow: none;
+            }
+            .huey-console button.huey-secondary:hover { background: #22372a; }
+            .huey-console button.huey-secondary:active { background: #304a38; }
+            .huey-console button.huey-secondary:disabled {
+                color: #809287;
+                background: #101913;
+                border-color: #273b30;
+            }
+            .huey-console button.huey-action {
+                font-size: 17pt;
+                font-weight: 700;
+                color: #082012;
+                background: #77df9b;
+                border: 1px solid #9feab8;
+                border-radius: 14px;
+                box-shadow: none;
+            }
+            .huey-console button.huey-action:hover { background: #95e9b1; }
+            .huey-console button.huey-action:active { background: #61c885; }
+            .huey-console button.huey-action.destructive-action {
+                color: #fff3ee;
+                background: #802d2b;
+                border-color: #db736c;
+            }
+            .huey-console button.huey-action.destructive-action:hover {
+                background: #a03835;
+            }
+            .huey-console button.huey-action:disabled {
+                color: #b4c8b9;
+                background: #203126;
+                border-color: #395644;
+            }
+            .huey-console button:focus { outline: 2px solid #d4f7df; outline-offset: -4px; }
+            .huey-console .huey-frame {
+                border: 1px solid #355041;
+                border-radius: 12px;
+            }
+            .huey-console .huey-transcript {
+                color: #e6efe8;
+                background-color: #101813;
+                border-radius: 11px;
+                font-size: 16pt;
+            }
+            .huey-console .huey-transcript text { background-color: #101813; }
+            .huey-console .huey-transcript text selection {
+                color: #f3fbf4;
+                background-color: #2c6341;
+            }
+            .huey-console .huey-meter trough, .huey-console .huey-meter progress {
+                min-height: 8px;
+                border: none;
+                border-radius: 5px;
+                box-shadow: none;
+            }
+            .huey-console .huey-meter trough { background: #273d30; }
+            .huey-console .huey-meter progress { background: #77df9b; }
+            .huey-console .huey-meter.overload progress { background: #f6b763; }
+            .huey-console .huey-level-label { font-size: 11pt; }
+            .huey-console .huey-warning { color: #f6b763; }
         """)
         Gtk.StyleContext.add_provider_for_display(
             self.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -146,11 +239,14 @@ class Console(Gtk.ApplicationWindow):
         self.set_child(box)
 
         top = Gtk.Box(spacing=10)
-        top.append(label("HUEY  /  LOCAL", "huey-kicker", "dim-label"))
+        top.append(label("HUEY  /  LOCAL", "huey-kicker"))
         top.get_first_child().set_hexpand(True)
-        self.screen_button = button("Window mode", self.on_toggle_fullscreen, 44)
+        self.screen_button = style(
+            button("Window mode", self.on_toggle_fullscreen, 44), "huey-secondary"
+        )
         top.append(self.screen_button)
         box.append(top)
+        box.append(style(Gtk.Separator(), "huey-divider"))
         self.connect("notify::fullscreened", self.on_fullscreen_change)
         keyboard = Gtk.EventControllerKey()
         keyboard.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -160,21 +256,22 @@ class Console(Gtk.ApplicationWindow):
         self.status = label("Ready to record", "title-4")
         box.append(self.status)
         self.detail = label("Uses the microphone selected in GNOME Sound settings.",
-                            "dim-label")
+                            "huey-muted")
         self.detail.set_selectable(True)
         box.append(self.detail)
         self.record_button = style(button("Record", self.on_record, 72),
                                    "suggested-action", "huey-action")
         box.append(self.record_button)
-        self.input_label = label("Mic idle", "huey-level-label", "dim-label")
+        self.input_label = label("Mic idle", "huey-level-label", "huey-muted")
         self.meter = style(Gtk.ProgressBar(), "huey-meter")
         self.meter.set_tooltip_text("Microphone peak level while recording")
         input_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        style(input_panel, "huey-panel")
         input_panel.append(self.input_label)
         input_panel.append(self.meter)
         box.append(input_panel)
 
-        box.append(label("Transcript", "heading"))
+        box.append(label("TRANSCRIPT", "huey-section"))
         self.editor = style(Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
                                          accepts_tab=False,
                                          top_margin=12, bottom_margin=12,
@@ -185,16 +282,17 @@ class Console(Gtk.ApplicationWindow):
         scroller = Gtk.ScrolledWindow(vexpand=True, has_frame=True,
                                       min_content_height=170,
                                       hscrollbar_policy=Gtk.PolicyType.NEVER)
+        style(scroller, "huey-frame")
         scroller.set_child(self.editor)
         box.append(scroller)
         tools = Gtk.Box(spacing=10, homogeneous=True)
-        self.copy_button = button("Copy text", self.on_copy)
-        self.clear_button = button("Clear text", self.on_clear)
+        self.copy_button = style(button("Copy text", self.on_copy), "huey-secondary")
+        self.clear_button = style(button("Clear text", self.on_clear), "huey-secondary")
         tools.append(self.copy_button)
         tools.append(self.clear_button)
         box.append(tools)
         box.append(label("Audio is temporary. Text stays here unless you copy it.",
-                         "dim-label"))
+                         "huey-muted"))
 
         missing = missing_dependencies()
         if missing:
@@ -228,6 +326,7 @@ class Console(Gtk.ApplicationWindow):
         self.meter.set_fraction(meter_fraction(peak))
         if self.clipped:
             self.meter.add_css_class("overload")
+            self.input_label.add_css_class("huey-warning")
             self.input_label.set_text("Peak clipped · Try lowering mic input")
         else:
             self.input_label.set_text("Mic signal" if peak else "No mic signal yet")
@@ -294,6 +393,7 @@ class Console(Gtk.ApplicationWindow):
         self.started = time.monotonic()
         self.clipped = False
         self.meter.remove_css_class("overload")
+        self.input_label.remove_css_class("huey-warning")
         self.meter.set_fraction(0)
         self.input_label.set_text("Waiting for mic signal…")
         self.phase = "record"
