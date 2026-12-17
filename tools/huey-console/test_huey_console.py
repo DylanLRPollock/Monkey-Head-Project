@@ -49,6 +49,8 @@ class ConsoleTests(unittest.TestCase):
         self.console.clipped = False
         self.console.meter = Mock()
         self.console.input_label = Mock()
+        self.console.clip_label = Mock()
+        self.console.cleared_text = None
 
     def stopped_recorder(self, returncode):
         self.console.phase = "stopping"
@@ -103,9 +105,15 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(self.app["capture_level"](self.wav), 32768)
         self.console.update_meter()
         self.console.meter.set_fraction.assert_called_once_with(1.0)
-        self.console.input_label.set_text.assert_called_once_with(
-            "Peak clipped · Try lowering mic input"
+        self.console.clip_label.set_text.assert_called_once_with(
+            "Clipped during this take · Lower mic input"
         )
+
+        self.wav.write_bytes(header + b"data" + struct.pack("<Ihh", 0, 2048, -2048))
+        self.console.update_meter()
+        self.console.meter.remove_css_class.assert_called_once_with("overload")
+        self.assertLess(self.console.meter.set_fraction.call_args.args[0], 1.0)
+        self.console.clip_label.set_text.assert_called_once()
 
     def test_meter_waits_for_a_complete_frame(self):
         self.wav.write_bytes(b"RIFF\x00\x00\x00\x00WAVEdata\x00\x00\x00\x00\x00")
@@ -121,3 +129,23 @@ class ConsoleTests(unittest.TestCase):
         clean = self.app["clean_transcript"]
         self.assertEqual(clean(" [BLANK_AUDIO]\n"), "")
         self.assertEqual(clean("[BLANK_AUDIO]\nTesting, one, two.\n"), "Testing, one, two.")
+
+    def test_undo_clear_restores_old_text_without_erasing_new_text(self):
+        self.console.phase = "idle"
+        buffer = self.console.buffer = Mock()
+        buffer.get_bounds.return_value = (None, None)
+        buffer.get_text.return_value = "first take"
+        self.console.on_clear()
+        buffer.set_text.assert_called_once_with("")
+        self.assertEqual(self.console.cleared_text, "first take")
+
+        buffer.get_text.return_value = "new take"
+        self.console.on_clear()
+        buffer.set_text.assert_called_with("first take\n\nnew take")
+        self.assertIsNone(self.console.cleared_text)
+
+    def test_clear_leaves_transcript_untouched_during_recording(self):
+        self.console.phase = "record"
+        self.console.buffer = Mock()
+        self.console.on_clear()
+        self.console.buffer.set_text.assert_not_called()
