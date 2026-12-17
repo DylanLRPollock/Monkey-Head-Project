@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Huey Console: local, push-to-record transcription for the Legion Go."""
+from array import array
 import math
 import os
 from pathlib import Path
@@ -40,9 +41,24 @@ def inspect_wav(path):
         if (recording.getnchannels(), recording.getsampwidth(),
                 recording.getframerate()) != (2, 2, 48000):
             raise ValueError("Expected stereo, 48 kHz, 16-bit audio.")
-        # Check actual audio bytes, not just the file's reported duration.
-        if len(recording.readframes(24000)) < 96000:
-            raise ValueError("Recording was too short. Speak for at least a second.")
+        remaining = recording.getnframes()
+        if remaining < 24000:
+            raise ValueError("Recording was too short. Speak for at least half a second.")
+        # Read the entire finalized PCM stream in chunks: the header can claim
+        # frames missing on disk, and short clips can fall between GUI polls.
+        clipped = False
+        while remaining:
+            frames = min(remaining, 24000)
+            data = recording.readframes(frames)
+            if len(data) != frames * 4:
+                raise ValueError("Recording ended before the WAV's declared length.")
+            if not clipped:
+                samples = array("h", data)
+                if sys.byteorder == "big":
+                    samples.byteswap()
+                clipped = -32768 in samples or 32767 in samples
+            remaining -= frames
+        return clipped
 
 
 def capture_level(path):
@@ -332,11 +348,14 @@ class Console(Gtk.ApplicationWindow):
         self.input_label.set_text("Live mic level" if peak else "No mic signal yet")
         if clipping_now:
             self.meter.add_css_class("overload")
-            if not self.clipped:
-                self.clipped = True
-                self.clip_label.set_text("Clipped during this take · Lower mic input")
+            self.note_clipping()
         else:
             self.meter.remove_css_class("overload")
+
+    def note_clipping(self):
+        if not self.clipped:
+            self.clipped = True
+            self.clip_label.set_text("Clipped during this take · Lower mic input")
 
     def show_status(self, heading, detail=None):
         self.status.set_text(heading)
@@ -420,6 +439,10 @@ class Console(Gtk.ApplicationWindow):
         self.source = GLib.timeout_add(100, self.tick)
 
     def stop_record(self):
+        if self.job.poll() is not None:
+            # Keep the recording phase so tick reports an unexpected exit,
+            # even if the partial recording happens to be a valid WAV.
+            return
         self.phase = "stopping"
         self.deadline = time.monotonic() + 3
         self.job.send_signal(signal.SIGINT)
@@ -469,7 +492,8 @@ class Console(Gtk.ApplicationWindow):
         # A requested stop can produce a valid WAV even on nonzero exit.
         try:
             wav = self.folder / "audio.wav"
-            inspect_wav(wav)
+            if inspect_wav(wav):
+                self.note_clipping()
             self.spawn(whisper_command(wav, self.folder / "transcript"))
         except (OSError, ValueError, wave.Error, EOFError) as exc:
             self.finish("Couldn’t use that recording",
