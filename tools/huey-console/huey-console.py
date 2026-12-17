@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Huey Console: local, push-to-record transcription for the Legion Go."""
+from array import array
 import math
 import os
 from pathlib import Path
@@ -40,9 +41,24 @@ def inspect_wav(path):
         if (recording.getnchannels(), recording.getsampwidth(),
                 recording.getframerate()) != (2, 2, 48000):
             raise ValueError("Expected stereo, 48 kHz, 16-bit audio.")
-        # Check actual audio bytes, not just the file's reported duration.
-        if len(recording.readframes(24000)) < 96000:
-            raise ValueError("Recording was too short. Speak for at least a second.")
+        remaining = recording.getnframes()
+        if remaining < 24000:
+            raise ValueError("Recording was too short. Speak for at least half a second.")
+        # Read the entire finalized PCM stream in chunks: the header can claim
+        # frames missing on disk, and short clips can fall between GUI polls.
+        clipped = False
+        while remaining:
+            frames = min(remaining, 24000)
+            data = recording.readframes(frames)
+            if len(data) != frames * 4:
+                raise ValueError("Recording ended before the WAV's declared length.")
+            if not clipped:
+                samples = array("h", data)
+                if sys.byteorder == "big":
+                    samples.byteswap()
+                clipped = -32768 in samples or 32767 in samples
+            remaining -= frames
+        return clipped
 
 
 def capture_level(path):
@@ -125,6 +141,7 @@ class Console(Gtk.ApplicationWindow):
         self.problem_on_timeout = None
         self.problem = ""
         self.clipped = False
+        self.cleared_text = None
         self.connect("close-request", self.close_console)
         self.add_css_class("huey-console")
 
@@ -263,15 +280,16 @@ class Console(Gtk.ApplicationWindow):
                                    "suggested-action", "huey-action")
         box.append(self.record_button)
         self.input_label = label("Mic idle", "huey-level-label", "huey-muted")
+        self.clip_label = label(" ", "huey-level-label", "huey-warning")
         self.meter = style(Gtk.ProgressBar(), "huey-meter")
         self.meter.set_tooltip_text("Microphone peak level while recording")
         input_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         style(input_panel, "huey-panel")
         input_panel.append(self.input_label)
         input_panel.append(self.meter)
+        input_panel.append(self.clip_label)
         box.append(input_panel)
 
-        box.append(label("TRANSCRIPT", "huey-section"))
         self.editor = style(Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
                                          accepts_tab=False,
                                          top_margin=12, bottom_margin=12,
@@ -284,13 +302,16 @@ class Console(Gtk.ApplicationWindow):
                                       hscrollbar_policy=Gtk.PolicyType.NEVER)
         style(scroller, "huey-frame")
         scroller.set_child(self.editor)
+        toolbar = Gtk.Box(spacing=8)
+        heading = label("TRANSCRIPT", "huey-section")
+        heading.set_hexpand(True)
+        toolbar.append(heading)
+        self.copy_button = style(button("Copy", self.on_copy), "huey-secondary")
+        self.clear_button = style(button("Clear", self.on_clear), "huey-secondary")
+        toolbar.append(self.copy_button)
+        toolbar.append(self.clear_button)
+        box.append(toolbar)
         box.append(scroller)
-        tools = Gtk.Box(spacing=10, homogeneous=True)
-        self.copy_button = style(button("Copy text", self.on_copy), "huey-secondary")
-        self.clear_button = style(button("Clear text", self.on_clear), "huey-secondary")
-        tools.append(self.copy_button)
-        tools.append(self.clear_button)
-        box.append(tools)
         box.append(label("Audio is temporary. Text stays here unless you copy it.",
                          "huey-muted"))
 
@@ -322,14 +343,19 @@ class Console(Gtk.ApplicationWindow):
         peak = capture_level(self.folder / "audio.wav")
         if peak is None:
             return
-        self.clipped |= peak >= 32767
+        clipping_now = peak >= 32767
         self.meter.set_fraction(meter_fraction(peak))
-        if self.clipped:
+        self.input_label.set_text("Live mic level" if peak else "No mic signal yet")
+        if clipping_now:
             self.meter.add_css_class("overload")
-            self.input_label.add_css_class("huey-warning")
-            self.input_label.set_text("Peak clipped · Try lowering mic input")
+            self.note_clipping()
         else:
-            self.input_label.set_text("Mic signal" if peak else "No mic signal yet")
+            self.meter.remove_css_class("overload")
+
+    def note_clipping(self):
+        if not self.clipped:
+            self.clipped = True
+            self.clip_label.set_text("Clipped during this take · Lower mic input")
 
     def show_status(self, heading, detail=None):
         self.status.set_text(heading)
@@ -352,7 +378,8 @@ class Console(Gtk.ApplicationWindow):
             self.record_button.add_css_class("suggested-action")
         has_text = self.buffer.get_char_count() > 0
         self.copy_button.set_sensitive(has_text)
-        self.clear_button.set_sensitive(idle and has_text)
+        self.clear_button.set_sensitive(idle and (has_text or self.cleared_text is not None))
+        self.clear_button.set_label("Undo clear" if self.cleared_text is not None else "Clear")
 
     def on_copy(self, *_):
         start, end = self.buffer.get_bounds()
@@ -362,9 +389,19 @@ class Console(Gtk.ApplicationWindow):
             self.show_status("Copied", "The text is on your clipboard.")
 
     def on_clear(self, *_):
-        if self.phase == "idle":
+        if self.phase != "idle":
+            return
+        start, end = self.buffer.get_bounds()
+        text = self.buffer.get_text(start, end, False)
+        if self.cleared_text is not None:
+            restore = self.cleared_text
+            self.cleared_text = None
+            self.buffer.set_text(restore + ("\n\n" + text if text else ""))
+            self.show_status("Text restored", "Any new text was kept.")
+        elif text:
+            self.cleared_text = text
             self.buffer.set_text("")
-            self.show_status("Ready to record", "Start a new local recording.")
+            self.show_status("Transcript cleared", "Tap Undo clear to restore it.")
 
     @property
     def folder(self):
@@ -393,7 +430,7 @@ class Console(Gtk.ApplicationWindow):
         self.started = time.monotonic()
         self.clipped = False
         self.meter.remove_css_class("overload")
-        self.input_label.remove_css_class("huey-warning")
+        self.clip_label.set_text(" ")
         self.meter.set_fraction(0)
         self.input_label.set_text("Waiting for mic signal…")
         self.phase = "record"
@@ -402,6 +439,10 @@ class Console(Gtk.ApplicationWindow):
         self.source = GLib.timeout_add(100, self.tick)
 
     def stop_record(self):
+        if self.job.poll() is not None:
+            # Keep the recording phase so tick reports an unexpected exit,
+            # even if the partial recording happens to be a valid WAV.
+            return
         self.phase = "stopping"
         self.deadline = time.monotonic() + 3
         self.job.send_signal(signal.SIGINT)
@@ -451,7 +492,8 @@ class Console(Gtk.ApplicationWindow):
         # A requested stop can produce a valid WAV even on nonzero exit.
         try:
             wav = self.folder / "audio.wav"
-            inspect_wav(wav)
+            if inspect_wav(wav):
+                self.note_clipping()
             self.spawn(whisper_command(wav, self.folder / "transcript"))
         except (OSError, ValueError, wave.Error, EOFError) as exc:
             self.finish("Couldn’t use that recording",
@@ -489,9 +531,9 @@ class Console(Gtk.ApplicationWindow):
             self.temp.cleanup()
             self.temp = None
         self.phase = "idle"
-        if not self.clipped:
-            self.meter.set_fraction(0)
-            self.input_label.set_text("Mic idle")
+        self.meter.remove_css_class("overload")
+        self.meter.set_fraction(0)
+        self.input_label.set_text("Mic idle")
         self.show_status(heading, detail)
         self.update_buttons()
 
