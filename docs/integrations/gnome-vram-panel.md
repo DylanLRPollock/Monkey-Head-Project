@@ -3,8 +3,8 @@
 The [Huey VRAM extension](../../deploy/gnome-shell/huey-vram@dlrp.ca/) is an
 optional workstation component, not a system service or a project-wide GPU
 requirement. Its green eight-segment bar shows the share of VRAM used. The
-dropdown shows exact capacity, V100 core and HBM temperatures, local Qwen and
-Whisper switches, and an EmbeddingGemma readout when the model is resident.
+dropdown shows exact capacity, V100 core and HBM temperatures, Qwen, Whisper, and Kokoro switches, an Ollama model inventory, and a read-only
+ComfyUI queue summary. It never launches a game or cancels a render.
 
 ## Install for your user
 
@@ -25,7 +25,7 @@ existing Huey VRAM installation.
   src="deploy/gnome-shell/$uuid"
   test -r "$src/metadata.json"
   mkdir -- "$parent/$uuid"
-  cp -- "$src"/{metadata.json,extension.js,panel-backend.py,models.py,whisper-menu.py} \
+  cp -- "$src"/{metadata.json,extension.js,panel-backend.py,models.py,whisper-menu.py,workload-status.py,free-vram.py,kokoro-voice.py} \
     "$parent/$uuid/"
 )
 ```
@@ -50,11 +50,40 @@ out of the way, restore the backup and sign in again.
   download weights, or change PyGPT's recording or auto-send settings. Without
   the worker, the VRAM and temperature readouts still work.
 
+- **Kokoro Voice** is optional. It expects the local systemd user unit
+  `huey-kokoro.service`. Run this extension's `kokoro-voice.py serve` using
+  your Kokoro Python environment, with `RuntimeDirectory=huey-kokoro` and
+  `RuntimeDirectoryMode=0700`. Set `HUEY_KOKORO_MODEL_DIR` to a directory
+  containing `kokoro-v1.0.onnx` and `voices-v1.0.bin`. Set the CUDA/cuDNN
+  library path in that unit only, matching its ONNX Runtime build. CUDA
+  12 builds that require cuDNN 9 need the corresponding libraries on the
+  service's search path. The panel does not install dependencies, fetch
+  models or silently fall back to CPU. The socket is created only once the
+  service is ready; systemd's running state alone does not imply readiness.
+- **Ollama models** lists models from the installed and loaded inventories.
+  **ComfyUI** reports running and queued jobs from `127.0.0.1:8188`. These
+  readouts do not start the services.
+
+## Clear VRAM and Gaming Mode
+
+**Clear VRAM** asks for confirmation. Finish chats, indexing, and transcription
+first. The panel requests a graceful unload of the two known Huey Ollama models
+(Qwen and EmbeddingGemma), Whisper, and Kokoro, then rechecks residency. Other
+apps and Ollama models are left alone; some VRAM may still be in use.
+
+**Gaming Mode** blocks new model loads and service starts from the panel. With
+the verified Ollama version 0.40.21, it also requests idle release of the two
+known Huey Ollama models. It leaves other Ollama versions unchanged and does
+not terminate games, stop running inference, or cancel ComfyUI jobs. It does
+not block direct requests made by other apps. The mode marker is scoped to
+the user session runtime directory; no models are automatically restored when
+the mode is turned off.
+
 ## Temperature policy
 
 Core is the processing chip. HBM is the high-bandwidth memory on the GPU
 package. Either can be hotter, so either reaching **75°C** shows an amber warning.
-The panel shows red at **80°C** and refuses **new loads from its Qwen and Whisper
+The panel shows red at **80°C** and refuses **new loads from its Qwen, Whisper, and Kokoro
 switches** when either sensor is at or above 80°C or cannot be read. Unloading is
 still available. These are conservative workstation thresholds, not hardware
 limits. The panel does **not** stop ongoing inference, cut GPU power, or block
