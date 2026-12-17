@@ -9,8 +9,8 @@ HueyOS core is a role, not a particular PC or model. It is the service boundary 
 | Element | Assignment | Status |
 | --- | --- | --- |
 | i9 with PCIe V100 | Initial core host and lab workstation; Debian stable | Local inference, embedding retrieval, file transcription, and Kokoro voice have been exercised separately. This is not proof of a unified core service. |
-| Lenovo Legion Go | Dedicated portrait control station on Debian Forky, with upstream PyGPT as the operator workspace | OS choice and display behavior are design decisions; verify on the actual station. |
-| BOYA Magic and external display | Audio capture at the Legion; conversation and transcript review on the external display | Planned station integration. |
+| Lenovo Legion Go | Dedicated portrait control station on Debian Forky, running the [native Huey Console prototype](../../tools/huey-console/README.md) | Built-in mic capture, CPU transcription and editable text were verified on the Legion. Core connectivity is not implemented in this prototype. |
+| BOYA Magic and external display | Optional station peripherals | Not needed for the verified built-in mic workflow. External-display behavior is deferred. |
 | YK04 receiver and Arduino Uno | USB reply remote at the Legion, not a motor-control path | Receiver marking identified. Verify the matching transmitter, receiver pinout, voltage, and button behavior before wiring. |
 | Head and optional Raspberry Pi | Local sensors, audio, and physical controls as needed | Pi is not required for the first reply remote. Motion safety must remain independent of the model and network. |
 | Briefcase; 2017 iMac 5K | Briefcase is on hold as a spare terminal; iMac is archived after recurring instability | Neither is required for the active path. |
@@ -18,7 +18,7 @@ HueyOS core is a role, not a particular PC or model. It is the service boundary 
 
 ## Desk integration
 
-- Keep the Legion's built-in screen in portrait for controls and status. Use extended displays, not mirroring. **Any external monitor**, not just the Toshiba, should open or reuse one upstream PyGPT window in full screen. Unplugging should preserve the session without covering the portrait controls.
+- Keep the Legion's built-in screen in portrait for the native recorder and transcript editor. PyGPT is not required on the Legion; external displays and monitor hotplug automation are out of scope for this prototype.
 - Use the Legion dock's Ethernet and the i9's unused onboard Ethernet for a private direct connection. Give the two endpoints distinct IP addresses on the same wired subnet, separate from the Wi-Fi subnet. Do not configure a default gateway on the wired link; keep Wi-Fi as the internet route. A switch or second wired card is optional. Network placement does not replace service authentication.
 - Use the four-button remote for explicitly pending low-risk replies, such as Yes or No. Ignore presses without a pending question; do not reuse the same buttons as an emergency stop or as blanket approval for consequential actions.
 - Keep the desktop client and core environments separate. A client request does not grant local file or shell access on the i9. Start with scoped read-only diagnostics rather than remote shell execution.
