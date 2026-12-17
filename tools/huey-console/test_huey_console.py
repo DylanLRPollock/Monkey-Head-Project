@@ -116,3 +116,8 @@ class ConsoleTests(unittest.TestCase):
         self.console.unfullscreen = Mock()
         self.assertTrue(self.console.on_key_pressed(None, 1, 0, 0))
         self.console.unfullscreen.assert_called_once_with()
+
+    def test_blank_audio_is_not_reported_as_a_transcript(self):
+        clean = self.app["clean_transcript"]
+        self.assertEqual(clean(" [BLANK_AUDIO]\n"), "")
+        self.assertEqual(clean("[BLANK_AUDIO]\nTesting, one, two.\n"), "Testing, one, two.")
