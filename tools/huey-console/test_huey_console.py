@@ -1,6 +1,7 @@
 """Exercise the capture/stop boundary without a display or microphone."""
 
 import runpy
+import struct
 import sys
 import tempfile
 import unittest
@@ -25,7 +26,7 @@ class ConsoleTests(unittest.TestCase):
         modules = {
             "gi": SimpleNamespace(require_version=Mock()),
             "gi.repository": SimpleNamespace(
-                Gdk=None,
+                Gdk=SimpleNamespace(KEY_Escape=1, KEY_F11=2),
                 GLib=SimpleNamespace(SOURCE_CONTINUE=True, SOURCE_REMOVE=False),
                 GObject=None,
                 Gtk=SimpleNamespace(ApplicationWindow=object),
@@ -45,6 +46,9 @@ class ConsoleTests(unittest.TestCase):
         self.console.finish = Mock()
         self.console.show_status = Mock()
         self.console.update_buttons = Mock()
+        self.console.clipped = False
+        self.console.meter = Mock()
+        self.console.input_label = Mock()
 
     def stopped_recorder(self, returncode):
         self.console.phase = "stopping"
@@ -90,3 +94,25 @@ class ConsoleTests(unittest.TestCase):
         app_class.finish(self.console, "Ready", "Done")
         self.assertFalse(self.wav.exists())
         self.assertEqual(self.console.phase, "idle")
+
+    def test_meter_reads_samples_before_data_length_is_finalized(self):
+        write_wave(self.wav)
+        header = self.wav.read_bytes()[:36]
+        raw = b"data" + struct.pack("<I", 0) + struct.pack("<hh", -32768, 1024)
+        self.wav.write_bytes(header + raw)
+        self.assertEqual(self.app["capture_level"](self.wav), 32768)
+        self.console.update_meter()
+        self.console.meter.set_fraction.assert_called_once_with(1.0)
+        self.console.input_label.set_text.assert_called_once_with(
+            "Peak clipped · Try lowering mic input"
+        )
+
+    def test_meter_waits_for_a_complete_frame(self):
+        self.wav.write_bytes(b"RIFF\x00\x00\x00\x00WAVEdata\x00\x00\x00\x00\x00")
+        self.assertIsNone(self.app["capture_level"](self.wav))
+
+    def test_escape_leaves_fullscreen(self):
+        self.console.is_fullscreen = Mock(return_value=True)
+        self.console.unfullscreen = Mock()
+        self.assertTrue(self.console.on_key_pressed(None, 1, 0, 0))
+        self.console.unfullscreen.assert_called_once_with()
