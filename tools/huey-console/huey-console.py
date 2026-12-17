@@ -83,6 +83,13 @@ def meter_fraction(peak):
     return max(0.0, min(1.0, 1 + math.log10(peak / 32768) / 3))
 
 
+def clean_transcript(output):
+    """Keep speech, not standalone Whisper silence markers."""
+    return "\n".join(
+        line for line in output.splitlines() if line.strip() != "[BLANK_AUDIO]"
+    ).strip()
+
+
 def whisper_command(wav, output):
     return [str(WHISPER), "--no-gpu", "-m", str(MODEL), "-l", "en", "-t", "6",
             "-f", str(wav), "-otxt", "-of", str(output)]
@@ -362,7 +369,8 @@ class Console(Gtk.ApplicationWindow):
             self.finish("Whisper couldn’t transcribe", self.log_tail())
             return GLib.SOURCE_REMOVE
         try:
-            result = (self.folder / "transcript.txt").read_text(encoding="utf-8").strip()
+            output = (self.folder / "transcript.txt").read_text(encoding="utf-8")
+            result = clean_transcript(output)
         except (OSError, UnicodeError) as exc:
             self.finish("Couldn’t read the transcript", str(exc))
             return GLib.SOURCE_REMOVE
