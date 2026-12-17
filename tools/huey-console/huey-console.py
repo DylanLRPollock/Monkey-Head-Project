@@ -125,6 +125,7 @@ class Console(Gtk.ApplicationWindow):
         self.problem_on_timeout = None
         self.problem = ""
         self.clipped = False
+        self.cleared_text = None
         self.connect("close-request", self.close_console)
         self.add_css_class("huey-console")
 
@@ -263,15 +264,16 @@ class Console(Gtk.ApplicationWindow):
                                    "suggested-action", "huey-action")
         box.append(self.record_button)
         self.input_label = label("Mic idle", "huey-level-label", "huey-muted")
+        self.clip_label = label(" ", "huey-level-label", "huey-warning")
         self.meter = style(Gtk.ProgressBar(), "huey-meter")
         self.meter.set_tooltip_text("Microphone peak level while recording")
         input_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         style(input_panel, "huey-panel")
         input_panel.append(self.input_label)
         input_panel.append(self.meter)
+        input_panel.append(self.clip_label)
         box.append(input_panel)
 
-        box.append(label("TRANSCRIPT", "huey-section"))
         self.editor = style(Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
                                          accepts_tab=False,
                                          top_margin=12, bottom_margin=12,
@@ -284,13 +286,16 @@ class Console(Gtk.ApplicationWindow):
                                       hscrollbar_policy=Gtk.PolicyType.NEVER)
         style(scroller, "huey-frame")
         scroller.set_child(self.editor)
+        toolbar = Gtk.Box(spacing=8)
+        heading = label("TRANSCRIPT", "huey-section")
+        heading.set_hexpand(True)
+        toolbar.append(heading)
+        self.copy_button = style(button("Copy", self.on_copy), "huey-secondary")
+        self.clear_button = style(button("Clear", self.on_clear), "huey-secondary")
+        toolbar.append(self.copy_button)
+        toolbar.append(self.clear_button)
+        box.append(toolbar)
         box.append(scroller)
-        tools = Gtk.Box(spacing=10, homogeneous=True)
-        self.copy_button = style(button("Copy text", self.on_copy), "huey-secondary")
-        self.clear_button = style(button("Clear text", self.on_clear), "huey-secondary")
-        tools.append(self.copy_button)
-        tools.append(self.clear_button)
-        box.append(tools)
         box.append(label("Audio is temporary. Text stays here unless you copy it.",
                          "huey-muted"))
 
@@ -322,14 +327,16 @@ class Console(Gtk.ApplicationWindow):
         peak = capture_level(self.folder / "audio.wav")
         if peak is None:
             return
-        self.clipped |= peak >= 32767
+        clipping_now = peak >= 32767
         self.meter.set_fraction(meter_fraction(peak))
-        if self.clipped:
+        self.input_label.set_text("Live mic level" if peak else "No mic signal yet")
+        if clipping_now:
             self.meter.add_css_class("overload")
-            self.input_label.add_css_class("huey-warning")
-            self.input_label.set_text("Peak clipped · Try lowering mic input")
+            if not self.clipped:
+                self.clipped = True
+                self.clip_label.set_text("Clipped during this take · Lower mic input")
         else:
-            self.input_label.set_text("Mic signal" if peak else "No mic signal yet")
+            self.meter.remove_css_class("overload")
 
     def show_status(self, heading, detail=None):
         self.status.set_text(heading)
@@ -352,7 +359,8 @@ class Console(Gtk.ApplicationWindow):
             self.record_button.add_css_class("suggested-action")
         has_text = self.buffer.get_char_count() > 0
         self.copy_button.set_sensitive(has_text)
-        self.clear_button.set_sensitive(idle and has_text)
+        self.clear_button.set_sensitive(idle and (has_text or self.cleared_text is not None))
+        self.clear_button.set_label("Undo clear" if self.cleared_text is not None else "Clear")
 
     def on_copy(self, *_):
         start, end = self.buffer.get_bounds()
@@ -362,9 +370,19 @@ class Console(Gtk.ApplicationWindow):
             self.show_status("Copied", "The text is on your clipboard.")
 
     def on_clear(self, *_):
-        if self.phase == "idle":
+        if self.phase != "idle":
+            return
+        start, end = self.buffer.get_bounds()
+        text = self.buffer.get_text(start, end, False)
+        if self.cleared_text is not None:
+            restore = self.cleared_text
+            self.cleared_text = None
+            self.buffer.set_text(restore + ("\n\n" + text if text else ""))
+            self.show_status("Text restored", "Any new text was kept.")
+        elif text:
+            self.cleared_text = text
             self.buffer.set_text("")
-            self.show_status("Ready to record", "Start a new local recording.")
+            self.show_status("Transcript cleared", "Tap Undo clear to restore it.")
 
     @property
     def folder(self):
@@ -393,7 +411,7 @@ class Console(Gtk.ApplicationWindow):
         self.started = time.monotonic()
         self.clipped = False
         self.meter.remove_css_class("overload")
-        self.input_label.remove_css_class("huey-warning")
+        self.clip_label.set_text(" ")
         self.meter.set_fraction(0)
         self.input_label.set_text("Waiting for mic signal…")
         self.phase = "record"
@@ -489,9 +507,9 @@ class Console(Gtk.ApplicationWindow):
             self.temp.cleanup()
             self.temp = None
         self.phase = "idle"
-        if not self.clipped:
-            self.meter.set_fraction(0)
-            self.input_label.set_text("Mic idle")
+        self.meter.remove_css_class("overload")
+        self.meter.set_fraction(0)
+        self.input_label.set_text("Mic idle")
         self.show_status(heading, detail)
         self.update_buttons()
 
