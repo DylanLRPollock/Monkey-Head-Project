@@ -10,13 +10,13 @@
   <img alt="Master Plan V223 proposed" src="https://img.shields.io/badge/master%20plan-V223%20proposed-5b2c83">
   <img alt="Human review required" src="https://img.shields.io/badge/status-human%20review%20required-d97706">
   <img alt="Python 3.13" src="https://img.shields.io/badge/Python-3.13-3776ab">
-  <img alt="NVIDIA R580 workstation baseline" src="https://img.shields.io/badge/NVIDIA%20lab-580.196.07-76b900">
+  <img alt="NVIDIA R580 workstation baseline" src="https://img.shields.io/badge/NVIDIA%20lab-580.196.11-76b900">
   <img alt="GPL-3.0" src="https://img.shields.io/badge/code-GPL--3.0-blue">
-  <img alt="Updated 2026-11-15" src="https://img.shields.io/badge/updated-2026--11--15-555555">
+  <img alt="Updated 2026-12-17" src="https://img.shields.io/badge/updated-2026--12--17-555555">
 </p>
 
 > [!IMPORTANT]
-> **[Master Plan V223](master-plan-v223.json) (November 15, 2026) describes the current architectural direction and is still a proposed, human-review-required master-plan document.** The choice of an **Interface Node** and **Huey Console** is an approved design direction, **not proof of an operational independent HueyOS core**. RC1.3 constitutional governance remains **proposed and unratified**. The Python distribution version (`hueyos 0.2.0`) is separate from the master-plan version.
+> **[Current lab and core direction](docs/architecture/current-lab-and-core.md) (December 17, 2026)** updates the near-term host roles. [Master Plan V223](master-plan-v223.json) is the proposed November baseline, not a live hardware inventory. The i9 is the first designated core host; independent operation with the i9 off remains a future acceptance test. RC1.3 remains proposed and unratified.
 
 [Master Plan V223](master-plan-v223.json) · [GitHub Wiki](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki) · [Releases](https://github.com/DylanLRPollock/Monkey-Head-Project/releases) · [Issues](https://github.com/DylanLRPollock/Monkey-Head-Project/issues) · [Official website](https://www.dlrp.ca)
 
@@ -30,7 +30,7 @@ The **Monkey-Head-Project** is the long-running umbrella project through which *
 
 Our design principles are:
 
-- **Interface independence:** the human's workstation can be switched off without interrupting a *future qualified* HueyOS core; this requirement is not yet demonstrated.
+- **Interface independence:** the operator client should be able to disconnect without losing core state. Operating with the i9 itself switched off is a separate future requirement.
 - **Replaceable compute:** GPUs, CPU platforms, LLM backends and model sizes are selected by workload measurements, not locked to the existing Tesla V100.
 - **Local-first operation:** core functions should be able to operate without mandatory cloud services; a temporary all-in-one lab build remains useful but is not a resilient deployment.
 - **Bounded collective:** independent Pebble identities and authorization boundaries can share a model service without sharing private state or sovereign authority.
@@ -39,28 +39,21 @@ Our design principles are:
 
 ## System Architecture
 
-V223 separates **physical nodes** from **logical HueyOS services** and from **constitutional districts and Pebbles**. A single physical host may perform several roles; no GPU or node automatically constitutes a district or citizen.
+Physical nodes, logical services, and proposed constitutional districts are separate. A host can perform more than one role; no GPU or node automatically constitutes a district or citizen.
 
-| Component | Intended responsibility | Current status |
+| Component | Responsibility | Status |
 | --- | --- | --- |
-| **Interface Node** | Human access, development, monitoring, configuration and optional auxiliary computation | Existing i9 workstation; functional lab environment |
-| **Huey Console** | Human-facing application/session through which authorized users access HueyOS | Proposed unified interface; PyHuey/PyGPT provide development foundations |
-| **HueyOS core** | Essential orchestration, identity/permissions, durable messaging, governance workflows and state coordination | Architecture defined; **independent runtime not yet implemented** |
-| **Compute Node(s)** | Advertise CPUs, GPUs, memory, topology, software capabilities and thermal/power limits; execute authorized workloads | Future hardware **not selected**; software simulation is the next step |
-| **State / Storage Node role** | Serve authoritative Rock records, identity state, durable HIMS queues, checkpoints and tested backups | Requires an independent host before claiming i9-offline continuity |
-| **Body / Embodiment Node role** | Sensors, audio, animatronics and actuators with independent safety controls | Huey V4 physical work continues; safe autonomous operation unqualified |
+| **HueyOS core** | Keep durable project state, dispatch model requests, and enforce tool permissions | The i9 is the first designated host and remains the lab workstation. Standalone core integration and recovery are not qualified. |
+| **Operator interface** | Talk to Huey, review transcripts, and request allowed actions | Lenovo Legion Go is the dedicated station. Portrait controls and automatic external-display handling are design targets. |
+| **Model and compute** | Run replaceable model backends and auxiliary workloads | One PCIe Tesla V100 on the i9 supports demonstrated local workloads. Additional compute is deferred. |
+| **State and storage** | Persist authorized records, job state, and recoverable backups | Local retrieval and job persistence are foundations, not a qualified Rock or independent failover system. |
+| **Embodiment** | Handle the physical head, sensors, and motion independently of the console | V4 is in development. Safe autonomous operation has not been established. |
 
-The **Huey Brain** and **Huey Farm** describe functional domains, not permanent assignments to one motherboard. The Brain comprises logical cognition, context boundaries, scheduling and authorized governance processes; the Farm supplies replaceable model/compute resources. The separate **Body / Embodiment role** covers the recoverable physical form, sensors and actuators. The **Walnut** is the replaceable model-serving engine; the **Rock** is durable authorized records; **HIMS** is internal messaging; **Banana Brain** allocates and schedules work.
+The **Walnut** is the replaceable model-serving engine; the **Rock** is the intended durable record store; **HIMS** is the proposed messaging and authorization architecture; **Banana Brain** provides scheduling foundations. The **Farm** is optional future compute infrastructure, not a prerequisite for the first client-to-core milestone.
 
-### Interface Node and Huey Console
+Closing the Legion client should not interrupt core services or erase core-owned history. Turning off the i9 is different: it stops the services it hosts. A future independently powered setup must demonstrate recovery and service continuity before the project claims it can operate with the i9 off.
 
-The current **Intel i9-12900K workstation** is our first **Huey Interface Node**. It remains a development workstation, kernel testbench, visualization/rendering system and gateway for interacting with Huey. It can *also* contribute GPU jobs, cached models or backups while available. It must **not** become the sole keeper of authoritative identities, constitutional records, Rock state, or orchestration leases.
-
-**Huey Console** names the user-facing software capability, **not the i9 itself**. Future authorized laptops, tablets, and other clients should be able to connect without going through that workstation. PyHuey/PyGPT integrations are candidates, not a claim that Huey Console is already fully built.
-
-### Independent operation is an acceptance test, not a present capability
-
-Eventually, powering down the i9 should close only its Console sessions and optional jobs. Essential HueyOS services must remain on independently powered, authenticated infrastructure. This requires real core/state hosting, recoverable records, server-side authorization, and successful shutdown/reconnect tests; none is established simply by a network diagram. Loss of all model/compute capacity may leave HueyOS preserving state in a safe degraded mode, **not continuing inference without a model**.
+See [the dated architecture note](docs/architecture/current-lab-and-core.md) for the desk layout, hardware classifications, and acceptance checks.
 
 ### Node contract and scheduling
 
@@ -78,7 +71,7 @@ The reported V4 direction uses a salvaged rolling wooden base on **four 3-inch c
 
 ### Compute Midsection
 
-The historical V4 plan uses a modified **Thermaltake Mozart** chassis, mounted on its left side and backwards on a bolted wooden interface. Earlier iterations described the **i9/Z790 workstation** as the local Brain in this midsection. **V223 supersedes that permanent runtime assignment**: physical mounting choices and eventual embodied compute/control placement remain open, while the working i9 is classified as an Interface Node.
+The historical V4 plan uses a modified **Thermaltake Mozart** chassis, mounted on its left side and backwards on a bolted wooden interface. Earlier iterations described the **i9/Z790 workstation** as the local Brain in this midsection. That was a permanent mounting proposal. The i9 is now the initial core host and lab workstation; the body does not need to house it.
 
 ### Animatronic Head
 
@@ -86,25 +79,19 @@ The head is a planned hybrid rebuild using parts from **two 2005 WowWee animatro
 
 ## Compute and Hardware Direction
 
-**No production compute GPU, motherboard, CPU, accelerator count, or VRAM total is selected by V223.** The existing single-V100 workstation is a useful testbench—not a procurement template. Previously studied four-, seven- and eight-V100 configurations, Gigabyte MZ32-AR0, AMD EPYC 7402P, and server chassis are **comparative research only**.
+No future compute platform or accelerator purchase is required for the first core milestone. The existing i9 and V100 are the starting point, not a procurement template.
 
-| Area | Existing i9 Interface Node / current direction |
+| Area | December i9 lab baseline |
 | --- | --- |
-| **CPU / motherboard** | Intel **Core i9-12900K**, ASUS **TUF Z790-PLUS WIFI** |
-| **OS / desktop** | Debian Forky, GNOME Wayland (reported); experimental kernels are not automatically accepted |
-| **RAM** | Two DDR5 modules reported; previous 16 GiB total figure needs revalidation |
-| **GPU acceleration** | **One NVIDIA Tesla V100 PCIe 32 GiB**, GV100/Volta `sm_70`; retained for development and optional auxiliary AI jobs |
-| **Graphics** | AMD **RX 570 8GB** currently drives the display; Intel UHD 770 migration remains a separate unverified possibility |
-| **NVIDIA driver** | Known-good **proprietary R580 580.196.07**, documented on this host |
-| **CUDA** | CUDA Toolkit **12.9.86** reported; `nvidia-smi` **CUDA 13.0** is *driver compatibility*, not the toolkit version |
-| **Power** | Existing **1000W PSU** reported; no second power supply mandated by V223 |
-| **Optane system volume** | **4 × Intel Optane M10 16GB**, reported working **RAID10**, about **32GB usable**; array topology to be audited |
-| **Home SSD volume** | Two 2.5-inch SSDs in a reported **striped** `/home` array, approximately **400GB+ usable**; stripe provides **no disk redundancy** |
-| **Bulk storage** | Two 10TB-class WD hard drives used for slower storage/mirroring and backup copies; exact RAID/Btrfs profile and restore tests still require verification |
+| **CPU / motherboard** | Intel **Core i9-12900K**, ASUS **TUF Z790-PLUS WIFI** (DDR5) |
+| **OS / display** | Debian stable, GNOME; Intel **UHD 770** drives the desktop |
+| **RAM** | 16 GiB DDR5 |
+| **GPU acceleration** | One **Tesla V100 PCIe 32 GiB** (Volta, `sm_70`) |
+| **NVIDIA / CUDA** | Proprietary **580.196.11**, CUDA Toolkit **12.9.86**. The CUDA 13.0 banner in `nvidia-smi` reports driver capability, not the installed toolkit or application support for Volta. |
+| **System and home storage** | Four Optane M10 modules in RAID10 for the system; two SSDs in RAID1 for `/home` |
+| **Bulk storage** | Two 10 TB disks in a Btrfs mirror. Mirroring does not replace a separate, tested backup. |
 
-The existing **three-tier storage design stays in place** unless measurement or safety demands a change. It is valuable for the i9 lab and optional archives, but it **cannot be the sole live Rock or identity store** if HueyOS must continue after the i9 shuts down. RAID is not an independent backup; especially protect the striped `/home` with tested recoverable copies.
-
-The V100 can support useful workloads such as transcription, embeddings, image generation, testing and compatible local inference. Its **Volta software-support limitations** require pinned/qualified toolchains. Previously reported hot GPU observations justify verifying directed airflow before sustained loads. The RX 570 display path and working NVIDIA/CUDA environment should be preserved during kernel experimentation.
+Keep the known-good driver and CUDA environment separate from experiments. Local workloads have run on the V100; sustained-load cooling and any new package build still need workload-specific verification.
 
 ### Selecting the future compute platform
 
@@ -127,16 +114,16 @@ The **Walnut** is Huey's replaceable local model service, not an unrestricted co
 - **Ollama:** local model execution on the single V100 has been demonstrated with a reported Qwen-class model; not the distributed production Walnut.
 - **RAG:** a local EmbeddingGemma retrieval test used PyGPT (implementation provenance only); PyHuey is the active cockpit name. This is **not** the durable, authorized Rock.
 - **ComfyUI:** CUDA FP16 image-generation testing succeeded; integration through resource-aware scheduling remains work.
-- **Audio:** Whisper/faster-whisper transcription is a useful candidate auxiliary task for the existing V100; live HueyOS integration remains unqualified.
-- **Video, vision, TTS and other model backends:** optional research, not core capabilities already proven.
+- **Audio:** Faster-Whisper file transcription and Kokoro speech synthesis have run on the V100. A continuous Legion microphone-to-core-to-speaker workflow is not yet qualified.
+- **Video, vision and other model backends:** optional research, not core capabilities already proven.
 
 #### Install upstream PyGPT on an operator workstation
 
-The official [PyGPT desktop application](https://pypi.org/project/pygpt-net/2.9.1/)
+The [upstream PyGPT desktop application](https://pypi.org/project/pygpt-net/2.9.1/)
 is pinned in [`requirements-pygpt.txt`](requirements-pygpt.txt). Install it in
 its own Python 3.13 virtual environment. HueyOS's headless install does not
 require it. Do not combine the two requirements files or apply HueyOS's
-`constraints.txt` to the PyGPT environment: PyGPT 2.9.1 requires
+`constraints.txt` to the upstream PyGPT environment: version 2.9.1 requires
 `packaging>=25.0,<26.0`, while HueyOS pins `packaging==26.4`.
 
 ```bash
@@ -208,7 +195,7 @@ Neither AI-generated office titles nor HIMS sender names constitute authenticate
 
 The documented canonical **HoneycombStorage** implementation uses **JSON files**, not SQLite; a different **HoneycombStore** is in-memory. Banana Brain's job store uses SQLite. Existing local file ingestion, indexing and retrieval are useful prototypes, but are **not** yet an independently available authoritative **Rock**, secure Pebble vault or transactional, authenticated governance record.
 
-V223 requires durable operational state (identity/permissions, Rock, HIMS queues, scheduler leases/checkpoints and audit trails) to reside on infrastructure **independent of the optional i9 Interface Node** before any claim of i9-offline continuity. This requires backups with verified restores, clear key custody, replay-safe mutations and tested disconnection/reconnection. Using the i9's existing RAID for development or replicated backups is fine; making it the **only** source of truth is not.
+The first core prototype may keep its state on the i9. A later claim of operation with the i9 off requires independently hosted, recoverable state, tested restores, clear key custody and successful disconnect/reconnect tests.
 
 ### HIMS — Huey Internal Messaging System
 
@@ -236,30 +223,25 @@ Physical emergency controls must not depend on LLM judgment, HIMS delivery or go
 
 ## LabTech
 
-**LabTech is external development and support technology, not part of Huey's civic identity or essential runtime.** The i9's new **Interface Node** role is a HueyOS client/resource-provider classification, not a return to permanent Brain ownership.
-
-Documented examples include the **ASUS FX505DT** mobile lab machine and the **Lenovo Legion Go** support/diagnostic device. Other experimental terminals may assist with SSH, maintenance, transcription and recovery. Their current configurations should be checked individually.
+The i9 has two roles: initial core host and lab workstation. The Legion Go is dedicated Huey equipment, not a spare lab machine. Briefcase is on hold as a spare terminal. The 2017 iMac 5K is archived because of recurring stability issues and is off both active lists.
 
 ## Development Status and Priorities
 
-The [Development Roadmap](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki/Development-Roadmap) describes earlier work. **V223's new priorities emphasize the node contract and independent authoritative state before hardware expansion**.
+The [Development Roadmap](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki/Development-Roadmap) describes earlier work. The first integration milestone is client reconnect and durable state on the existing hardware.
 
 ### Dated quality evidence — November 13, 2026
 
 The earlier review recorded `hueyos` 0.2.0, Python 3.13 support, an **80%** combined coverage gate (with a later **90%** goal), and a historical full-suite result from PR #923 of **888 passed, 16 skipped, 59.84% coverage**. At that review, CI had a pytest collection conflict and kernel-builder Ruff diagnostics. **These are dated observations, not a claim that the current main branch is still failing or now passing.** Re-run and record current checks before release acceptance.
 
-### V223 implementation sequence
+### Near-term implementation sequence
 
-1. **Preserve the working i9 Interface Node.** Record its RAID/storage topology, independent backups, NVIDIA driver/CUDA baseline and safe rollback without disrupting working hardware.
-2. **Continue kernel engineering in parallel.** A separate workstream is developing an experimental Linux **7.3.4-huey** kernel; testing/rollback are independent and no installed or stable release is implied.
-3. **Prototype Huey Console and the node contract** with authenticated simulated compute and storage workers. Demonstrate joining/leaving, capability changes, lease expiration, cancelled jobs and client reconnect.
-4. **Make critical services independent of the i9.** Select a separately powered core/state host, implement authorized Rock/HIMS/scheduler persistence, and demonstrate safe shutdown and reattachment of Interface Nodes.
-5. **Qualify the shared Walnut and bounded Pebble contexts.** Test privacy, isolation, fairness, quotas, model restart, authorized tool use and useful agent performance.
-6. **Size compute hardware from evidence.** Compare model quality, VRAM/headroom, throughput, power, driver support and Canadian costs *before* purchasing a dedicated accelerator node.
-7. **Continue V4 embodiment and RC1.3 research independently.** Prove physical safe-stop and constitutional/identity evidence before claiming autonomous operation or an enacted government.
-8. **Reconcile documentation.** Align the Wiki, hardware notes and website to V223 after review; do not silently rewrite their historical record.
+1. **Preserve the working i9.** Keep a verified storage map, backups, and driver and kernel rollback paths. The patched 7.4 release-candidate kernel is a lab build, not a stable release.
+2. **Prove one Legion-to-core request.** Use the direct wired link, retrieve one known record, then close and reopen the client without losing the core-owned state.
+3. **Keep the model replaceable.** Verify that a different backend can answer from the same durable history without granting itself new permissions.
+4. **Validate the desk and head separately.** Display hotplug, audio capture, and the four-button reply remote are separate from actuator safety and the optional head computer.
+5. **Defer independent infrastructure until needed.** A separately powered host and tested recovery are needed before claiming continuity with the i9 off. RC1.3 and its operational gates remain a distinct research track.
 
-The custom kernel builder may create and verify build artifacts, but installation, reboot and production acceptance require explicit human-controlled procedures. **No current GPU purchase, kernel change or constitutional activation follows automatically from this README.**
+No hardware purchase, installation, or constitutional activation follows from this documentation.
 
 [Testing and Quality Assurance](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki/Testing-and-Quality-Assurance) · [Kernel Upgrade Runbook](docs/runbooks/huey-kernel-upgrade.md) · [GitHub Actions](https://github.com/DylanLRPollock/Monkey-Head-Project/actions)
 
@@ -267,13 +249,14 @@ The custom kernel builder may create and verify build artifacts, but installatio
 
 | Source | Authority and purpose |
 | --- | --- |
-| **[Master Plan V223](master-plan-v223.json)** | Complete machine-facing **proposed** plan, November 15, 2026. Contains the approved architectural direction alongside explicitly unimplemented requirements and preserved historical research |
+| **[Current lab and core direction](docs/architecture/current-lab-and-core.md)** | Dated description of the first i9/Legion setup and its open acceptance tests |
+| **[Master Plan V223](master-plan-v223.json)** | Machine-facing **proposed** November baseline. Retained as a versioned artifact, not a live inventory |
 | **Historical V222 / V221** | Design lineage and provenance retained inside V223; superseded hardware targets are not current procurement commitments |
 | **RC1.3 Constitution and Schedules** | Unchanged **proposed, unratified** internal governance framework |
-| **RC1.3 Research** | Supporting non-normative experiments and analysis |
+| **RC1.3 Research and October phase packages** | Non-normative research and audit evidence. Earlier drafts and reference tests do not establish deployment. |
 | **README** | Human-facing explanation of the current direction and dated capability evidence |
-| **[GitHub Wiki](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki)** | Detailed project documentation, requiring independent V223 terminology reconciliation |
-| **[dlrp.ca](https://www.dlrp.ca)** | Public project narrative; V223 website synchronization is not claimed |
+| **[GitHub Wiki](https://github.com/DylanLRPollock/Monkey-Head-Project/wiki)** | Detailed project documentation, which may lag the dated architecture note |
+| **[dlrp.ca](https://www.dlrp.ca)** | Public project narrative; website synchronization is not claimed |
 
 **Only Dylan L.R. Pollock may approve canonical project design changes.** A README update, an LLM response, a branch, a model-generated office, or an unratified constitutional simulation cannot independently enact project policy or civic authority.
 
@@ -283,7 +266,7 @@ Architectural decisions are not deployment evidence. Every hardware, security, i
 
 Project code is licensed under **GPL-3.0**, with current package metadata declaring **`GPL-3.0-only`**. Check repository license files and each third-party component/model/asset's terms for precise redistribution obligations.
 
-Earlier shells, Raspberry Pi experiments, historical Federation and Huey Core terms, the old permanent i9 Brain placement, and studied multi-V100/EPYC designs remain valuable **documented project history**, not active V223 hardware requirements.
+Earlier shells, Raspberry Pi experiments, historical Federation terms, the old permanent i9 Brain placement, and studied multi-V100/EPYC designs remain valuable **documented project history**, not active V223 hardware requirements.
 
 **Breathing new life into old tech** is a discipline of sustainable engineering—not a requirement to keep any particular obsolete part in the critical path.
 
