@@ -84,7 +84,7 @@ No future compute platform or accelerator purchase is required for the first cor
 | Area | December i9 lab baseline |
 | --- | --- |
 | **CPU / motherboard** | Intel **Core i9-12900K**, ASUS **TUF Z790-PLUS WIFI** (DDR5) |
-| **OS / display** | Debian 13 **Trixie**, GNOME; Intel **UHD 770** drives the desktop |
+| **OS / display** | Debian stable, GNOME; Intel **UHD 770** drives the desktop |
 | **RAM** | 16 GiB DDR5 |
 | **GPU acceleration** | One **Tesla V100 PCIe 32 GiB** (Volta, `sm_70`) |
 | **NVIDIA / CUDA** | Proprietary **580.196.11**, CUDA Toolkit **12.9.86**. The CUDA 13.0 banner in `nvidia-smi` reports driver capability, not the installed toolkit or application support for Volta. |
