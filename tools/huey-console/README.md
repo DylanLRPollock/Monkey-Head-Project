@@ -1,13 +1,15 @@
 # Huey Console
 
 Native GTK 4 recorder and transcript editor for the Legion Go on Debian Forky.
-Tap **Record**, speak, then tap **Stop & transcribe**. Use **Copy text** when
-you want to move the transcript to another app. New takes append; **Clear text**
-clears the editor. Closing the app discards the editor contents.
+Tap **Record**, speak, then tap **Stop & transcribe**. Use **Copy** beside the transcript heading to move text to another app. New takes
+append. **Clear** empties the editor, and **Undo clear** restores the last cleared
+text without replacing any text added since. Closing the app discards both.
 
 The window opens full screen at the display's current size and orientation.
 Tap **Window mode**, or use **Escape** or **F11**, to leave full screen. The
-live microphone meter shows a clipping warning if the capture hits full scale.
+live microphone meter turns amber only at a clipped peak. A separate warning
+stays visible through the end of that take. If speech clips, lower the input
+level in GNOME Sound settings and record again at your usual distance.
 
 Audio is handled locally and normally removed after each take. This prototype
 does not connect to Huey Core, use PyGPT, send transcripts, or replace the OS.
