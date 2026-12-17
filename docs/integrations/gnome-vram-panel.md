@@ -8,7 +8,7 @@ ComfyUI queue summary. It never launches a game or cancels a render.
 
 ## Install for your user
 
-The panel layout was verified on Debian 13 with GNOME Shell 48.7 and one Tesla
+The panel layout was verified on Debian Trixie with GNOME Shell 48.7 and one Tesla
 V100 PCIe 32 GiB. It requires GNOME Shell 48, Python 3, GNU `timeout`, and NVIDIA's
 `nvidia-smi`. It expects **one NVIDIA card** for temperature readings; it does not
 aggregate multiple GPUs.
