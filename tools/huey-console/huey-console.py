@@ -1,8 +1,10 @@
 #!/usr/bin/python3
 """Huey Console: local, push-to-record transcription for the Legion Go."""
+import math
 import os
 from pathlib import Path
 import shutil
+import struct
 import signal
 import subprocess
 import sys
@@ -43,6 +45,44 @@ def inspect_wav(path):
             raise ValueError("Recording was too short. Speak for at least a second.")
 
 
+def capture_level(path):
+    """Return a recent PCM peak even before the WAV header is finalized."""
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(12)
+            if header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+                return None
+            while stream.tell() < 65536:
+                chunk = stream.read(8)
+                if len(chunk) != 8:
+                    return None
+                kind, size = struct.unpack("<4sI", chunk)
+                if kind == b"data":
+                    start = stream.tell()
+                    end = stream.seek(0, os.SEEK_END)
+                    count = (end - start) // 4 * 4  # Complete stereo frames only.
+                    if count <= 0:
+                        return None
+                    window = min(count, 48000 // 10 * 4)
+                    stream.seek(start + count - window)
+                    recent = stream.read(window)
+                    return max(
+                        (abs(sample) for (sample,) in struct.iter_unpack("<h", recent)),
+                        default=0,
+                    )
+                stream.seek(size + (size & 1), os.SEEK_CUR)
+    except (OSError, struct.error):
+        return None
+    return None
+
+
+def meter_fraction(peak):
+    """Map -60 to 0 dBFS to the visual range of the meter."""
+    if peak <= 0:
+        return 0.0
+    return max(0.0, min(1.0, 1 + math.log10(peak / 32768) / 3))
+
+
 def whisper_command(wav, output):
     return [str(WHISPER), "--no-gpu", "-m", str(MODEL), "-l", "en", "-t", "6",
             "-f", str(wav), "-otxt", "-of", str(output)]
@@ -77,14 +117,18 @@ class Console(Gtk.ApplicationWindow):
         self.source = 0
         self.problem_on_timeout = None
         self.problem = ""
+        self.clipped = False
         self.connect("close-request", self.close_console)
 
         css = Gtk.CssProvider()
         css.load_from_data(b"""
-            .huey-title { font-size: 27pt; font-weight: 700; }
+            .huey-title { font-size: 32pt; font-weight: 700; }
             .huey-kicker { font-weight: 800; letter-spacing: 2px; }
             .huey-action { font-size: 17pt; font-weight: 700; }
-            .huey-transcript { font-size: 14pt; }
+            .huey-transcript { font-size: 16pt; }
+            .huey-meter trough, .huey-meter progress { min-height: 9px; }
+            .huey-meter.overload progress { background-color: #e66100; }
+            .huey-level-label { font-size: 10pt; }
         """)
         Gtk.StyleContext.add_provider_for_display(
             self.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -94,7 +138,17 @@ class Console(Gtk.ApplicationWindow):
             getattr(box, f"set_margin_{side}")(22)
         self.set_child(box)
 
-        box.append(label("HUEY  /  LOCAL", "huey-kicker", "dim-label"))
+        top = Gtk.Box(spacing=10)
+        top.append(label("HUEY  /  LOCAL", "huey-kicker", "dim-label"))
+        top.get_first_child().set_hexpand(True)
+        self.screen_button = button("Window mode", self.on_toggle_fullscreen, 44)
+        top.append(self.screen_button)
+        box.append(top)
+        self.connect("notify::fullscreened", self.on_fullscreen_change)
+        keyboard = Gtk.EventControllerKey()
+        keyboard.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keyboard.connect("key-pressed", self.on_key_pressed)
+        self.add_controller(keyboard)
         box.append(label("Huey Console", "huey-title"))
         self.status = label("Ready to record", "title-4")
         box.append(self.status)
@@ -105,6 +159,13 @@ class Console(Gtk.ApplicationWindow):
         self.record_button = style(button("Record", self.on_record, 72),
                                    "suggested-action", "huey-action")
         box.append(self.record_button)
+        self.input_label = label("Mic idle", "huey-level-label", "dim-label")
+        self.meter = style(Gtk.ProgressBar(), "huey-meter")
+        self.meter.set_tooltip_text("Microphone peak level while recording")
+        input_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        input_panel.append(self.input_label)
+        input_panel.append(self.meter)
+        box.append(input_panel)
 
         box.append(label("Transcript", "heading"))
         self.editor = style(Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR,
@@ -133,6 +194,36 @@ class Console(Gtk.ApplicationWindow):
             self.problem = "Missing: " + "; ".join(missing)
             self.show_status("Setup needed", self.problem)
         self.update_buttons()
+
+    def on_fullscreen_change(self, *_):
+        self.screen_button.set_label("Window mode" if self.is_fullscreen() else "Full screen")
+
+    def on_toggle_fullscreen(self, *_):
+        if self.is_fullscreen():
+            self.unfullscreen()
+        else:
+            self.fullscreen()
+
+    def on_key_pressed(self, _controller, keyval, _keycode, _state):
+        if keyval == Gdk.KEY_F11:
+            self.on_toggle_fullscreen()
+            return True
+        if keyval == Gdk.KEY_Escape and self.is_fullscreen():
+            self.unfullscreen()
+            return True
+        return False
+
+    def update_meter(self):
+        peak = capture_level(self.folder / "audio.wav")
+        if peak is None:
+            return
+        self.clipped |= peak >= 32767
+        self.meter.set_fraction(meter_fraction(peak))
+        if self.clipped:
+            self.meter.add_css_class("overload")
+            self.input_label.set_text("Peak clipped · Try lowering mic input")
+        else:
+            self.input_label.set_text("Mic signal" if peak else "No mic signal yet")
 
     def show_status(self, heading, detail=None):
         self.status.set_text(heading)
@@ -194,6 +285,10 @@ class Console(Gtk.ApplicationWindow):
             self.finish("Couldn’t start the microphone", str(exc))
             return
         self.started = time.monotonic()
+        self.clipped = False
+        self.meter.remove_css_class("overload")
+        self.meter.set_fraction(0)
+        self.input_label.set_text("Waiting for mic signal…")
         self.phase = "record"
         self.show_status("Recording · 0:00", "Tap Stop & transcribe when you’re done.")
         self.update_buttons()
@@ -225,6 +320,7 @@ class Console(Gtk.ApplicationWindow):
                     self.stop_record()
                 else:
                     self.status.set_text(f"Recording · {seconds // 60}:{seconds % 60:02d}")
+                    self.update_meter()
             elif now >= self.deadline:
                 self.job.kill()
                 self.problem_on_timeout = self.phase
@@ -285,6 +381,9 @@ class Console(Gtk.ApplicationWindow):
             self.temp.cleanup()
             self.temp = None
         self.phase = "idle"
+        if not self.clipped:
+            self.meter.set_fraction(0)
+            self.input_label.set_text("Mic idle")
         self.show_status(heading, detail)
         self.update_buttons()
 
@@ -311,7 +410,10 @@ def main():
     app = Gtk.Application(application_id="ca.dlrp.HueyConsole")
 
     def activate(app):
-        window = app.get_active_window() or Console(app)
+        window = app.get_active_window()
+        if window is None:
+            window = Console(app)
+            window.fullscreen()
         window.present()
         window.record_button.grab_focus()
 
