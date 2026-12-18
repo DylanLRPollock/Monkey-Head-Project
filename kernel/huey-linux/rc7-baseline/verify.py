@@ -12,8 +12,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 DATA = json.loads((ROOT / "targets.json").read_text())
 COMMIT = DATA["commit"]
-ASSIGN = re.compile(r"(CONFIG_[A-Z0-9_]+)=(.*)")
-DISABLED = re.compile(r"# (CONFIG_[A-Z0-9_]+) is not set")
+ASSIGN = re.compile(r"(CONFIG_[A-Za-z0-9_]+)=(.*)")
+DISABLED = re.compile(r"# (CONFIG_[A-Za-z0-9_]+) is not set")
 
 
 def read_config(path):
@@ -53,7 +53,7 @@ def assemble(target, values):
         line = f"# {key} is not set" if value == "n" else f"{key}={value}"
         return line.encode("utf-8")
 
-    result = re.sub(rb"(?m)^@(CONFIG_[A-Z0-9_]+)@$", substitute, layout)
+    result = re.sub(rb"(?m)^@(CONFIG_[A-Za-z0-9_]+)@$", substitute, layout)
     if seen != values.keys():
         raise ValueError("Layout does not cover all configured symbols.")
     return result
@@ -67,8 +67,20 @@ def print_diff(expected, actual):
     return len(changes)
 
 
-def run(*args, cwd=None):
-    subprocess.run(args, cwd=cwd, check=True)
+def scratch_environment():
+    # Git hooks and callers can export checkout-specific overrides. Do not
+    # allow those to retarget any command in the scratch checkout.
+    local_names = subprocess.check_output(
+        ("git", "rev-parse", "--local-env-vars"), text=True
+    ).splitlines()
+    env = os.environ.copy()
+    for name in local_names:
+        env.pop(name, None)
+    return env
+
+
+def run(*args, cwd=None, env=None):
+    subprocess.run(args, cwd=cwd, env=env, check=True)
 
 
 def main():
@@ -110,13 +122,14 @@ def main():
     work = Path(tempfile.mkdtemp(prefix=f"huey-{args.target}-config-", dir=parent))
     clone = work / "linux"
     print(f"Scratch: {work}", flush=True)
+    git_env = scratch_environment()
     run("git", "-c", "init.defaultBranch=main", "clone", "--quiet",
-        "--no-hardlinks", "--no-checkout", "--", str(source), str(clone))
-    run("git", "checkout", "--quiet", "--detach", COMMIT, cwd=clone)
+        "--no-hardlinks", "--no-checkout", "--", str(source), str(clone), env=git_env)
+    run("git", "checkout", "--quiet", "--detach", COMMIT, cwd=clone, env=git_env)
     if target.get("patch"):
         patch = str(ROOT / target["patch"])
-        run("git", "apply", "--check", patch, cwd=clone)
-        run("git", "apply", patch, cwd=clone)
+        run("git", "apply", "--check", patch, cwd=clone, env=git_env)
+        run("git", "apply", patch, cwd=clone, env=git_env)
     config = clone / ".config"
     config.write_bytes(encoded)
     # Allow the host's native toolchain just as in the two baseline replays.
@@ -127,7 +140,7 @@ def main():
                  "KBUILD_KCONFIG", "KCONFIG_OVERWRITECONFIG", "MAKEFLAGS", "MFLAGS"):
         if name in os.environ:
             parser.error(f"Unset {name} and retry.")
-    run("make", "-s", "olddefconfig", cwd=clone)
+    run("make", "-s", "olddefconfig", cwd=clone, env=git_env)
     if print_diff(expected, read_config(config)):
         parser.error("Kconfig did not reproduce the baseline; leave installed kernels unchanged.")
     print("PASS: resolved config matches the running baseline. Nothing installed.")
