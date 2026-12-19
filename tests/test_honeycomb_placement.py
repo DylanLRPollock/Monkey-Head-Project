@@ -71,6 +71,8 @@ class TestHoneycombPlacement(unittest.TestCase):
             ("disk", "host", 1, float("nan")),
         ]
         for name, domain, latency, speed in cases:
-            with self.subTest(name=name, domain=domain, latency=latency, speed=speed):
-                with self.assertRaises(ValueError):
-                    StorageTarget(name, domain, latency, speed)
+            with (
+                self.subTest(name=name, domain=domain, latency=latency, speed=speed),
+                self.assertRaises(ValueError),
+            ):
+                StorageTarget(name, domain, latency, speed)
