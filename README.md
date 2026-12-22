@@ -19,13 +19,13 @@ The project has three equal tracks: **hardware, software, and documentation**. E
 | Component | What has been shown | What has not |
 | --- | --- | --- |
 | **Unified1 kernel** | The same kernel image and headers boot on the i9 and Legion Go and are their lab defaults. Initramfs and machine-specific DKMS modules are built per host. | A stable kernel release or support for arbitrary hardware. |
-| **Huey Console** | The Legion's built-in mic can capture speech, transcribe it locally with CPU-only whisper.cpp, and put the result in an editable GTK 4 window. | The recorder does not send transcripts or connect to Huey Core. |
+| **Huey Console** | The Legion's built-in mic can capture speech, transcribe it locally with CPU-only whisper.cpp, and put the result in an editable GTK 4 window. | The recorder does not send transcripts or connect to HueyOS. |
 | **Local compute** | The i9's V100 has run local inference, embedding retrieval and media workloads. Transcription and voice have been exercised separately. | An end-to-end client-to-core workflow, independent failover, or a production multi-node system. |
 | **Hardware inputs** | An Arduino Uno has reported button events from a YK04 receiver over USB. | Reliable tap and hold behavior across repeated tests, or integration with Huey Console. |
 
 ## Try a component
 
-- **Console:** Follow the [Huey Console setup](tools/huey-console/README.md) for the local recorder. Once installed, record a short sentence and edit the result. No Core or GPU is needed; the local transcript editor does not save its contents on exit.
+- **Console:** Follow the [Huey Console setup](tools/huey-console/README.md) for the local recorder. Once installed, record a short sentence and edit the result. No HueyOS service or GPU is needed; the local transcript editor does not save its contents on exit.
 - **Kernel:** The [Unified1 prerelease](https://github.com/DylanLRPollock/Monkey-Head-Project/releases/tag/hueyos-unified1) includes Debian kernel packages, matching source and checksums. It is a Linux 7.4 release-candidate lab build, not a full HueyOS installer. Read the release notes and use the [upgrade and rollback runbook](docs/runbooks/huey-kernel-upgrade.md) for its preflight and recovery guidance. The runbook's original workstation profile is historical; use the prerelease notes for Unified1's supported lab setup.
 - **Python:** The project package is `hueyos`, with source under [`src/huey`](src/huey). Python **3.13** is the supported package runtime; the native GTK recorder has its own setup. Start with [`pyproject.toml`](pyproject.toml) and `make help` for install and test targets. Optional model and desktop tooling is not needed for the headless package. If using upstream PyGPT, keep it in a separate virtual environment and use [its pinned requirements](requirements-pygpt.txt), not the HueyOS constraints.
 - **Contributing:** Report the host, OS, kernel or Python version, exact reproduction steps, and the result you expected. Consult [GitHub Actions](https://github.com/DylanLRPollock/Monkey-Head-Project/actions) for current checks rather than relying on old coverage numbers.
@@ -34,7 +34,7 @@ The project has three equal tracks: **hardware, software, and documentation**. E
 
 | Hardware | Role | Status |
 | --- | --- | --- |
-| **i9 workstation** | First Huey Core host and fixed hardware bench | Debian 13 Trixie; Core i9-12900K, 16 GiB RAM, Intel UHD 770 for display, and one Tesla V100 PCIe 32 GiB for compute. System storage uses Optane RAID10, home storage uses mirrored SSDs, and bulk storage uses a 2 × 10 TB Btrfs mirror. |
+| **i9 workstation** | First HueyOS host and fixed hardware bench | Debian 13 Trixie; Core i9-12900K, 16 GiB RAM, Intel UHD 770 for display, and one Tesla V100 PCIe 32 GiB for compute. System storage uses Optane RAID10, home storage uses mirrored SSDs, and bulk storage uses a 2 × 10 TB Btrfs mirror. |
 | **Lenovo Legion Go** | Portable Huey Console | Debian Forky; built-in touch display and microphone. It can leave the bench without becoming the only holder of Core state. That reconnect behavior remains to be tested. |
 | **Commodore 64 case and keyboard** | Candidate physical operator interface | Original case and keyboard, a BMC64 interface board and Raspberry Pi hardware are on hand. First prove that the original keys can reach Huey as keyboard input before mounting anything. |
 | **Deep Archive** | Candidate off-peak bulk storage | A Dell PowerEdge R710 and a pool of 2 TB SAS disks awaiting qualification. The archive is not deployed and is not intended to be continuously available. |
