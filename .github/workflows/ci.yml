@@ -96,7 +96,7 @@ jobs:
             constraints.txt
 
       - name: Record test Python
-        run: echo "TEST_PYTHON=$pythonLocation/bin/python" >> "$GITHUB_ENV"
+        run: echo "TEST_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
 
       - name: Set up Python 3.13 for kernel scripts
         if: matrix.experimental
@@ -167,6 +167,15 @@ jobs:
             pyproject.toml
             constraints.txt
 
+      - name: Record test Python
+        run: echo "TEST_PYTHON=$pythonLocation/bin/python" >> "$GITHUB_ENV"
+
+      - name: Set up Python 3.13 for kernel scripts
+        if: matrix.experimental
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6
+        with:
+          python-version: "3.13"
+
       - name: Install dependencies
         env:
           # Passed via `env:` rather than interpolated into the shell
@@ -191,7 +200,7 @@ jobs:
           fi
 
       - name: Validate coverage tracer and source mapping
-        run: "$TEST_PYTHON" scripts/repo/verify_coverage_tracing.py
+        run: '"$TEST_PYTHON" scripts/repo/verify_coverage_tracing.py'
 
       - name: Run test suite with coverage
         # Verbosity is controlled by `[tool.pytest.ini_options].addopts`
