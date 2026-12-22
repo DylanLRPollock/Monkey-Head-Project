@@ -1,14 +1,14 @@
 # Huey VRAM for GNOME 48
 
-The [Huey VRAM extension](../../deploy/gnome-shell/huey-vram@dlrp.ca/) is an
-optional workstation component, not a system service or a project-wide GPU
-requirement. Its green eight-segment bar shows the share of VRAM used. The
+The [Huey VRAM extension](https://github.com/DylanLRPollock/Monkey-Head-Project/tree/main/deploy/gnome-shell/huey-vram@dlrp.ca)
+is an optional workstation component, not a system service or a project-wide
+GPU requirement. Its green eight-segment bar shows the share of VRAM used. The
 dropdown shows exact capacity, V100 core and HBM temperatures, local Qwen and
 Whisper switches, and an EmbeddingGemma readout when the model is resident.
 
 ## Install for your user
 
-The panel layout was verified on Debian Trixie with GNOME Shell 48.7 and one Tesla
+The panel layout was verified on Debian with GNOME Shell 48.7 and one Tesla
 V100 PCIe 32 GiB. It requires GNOME Shell 48, Python 3, GNU `timeout`, and NVIDIA's
 `nvidia-smi`. It expects **one NVIDIA card** for temperature readings; it does not
 aggregate multiple GPUs.
@@ -47,8 +47,8 @@ out of the way, restore the backup and sign in again.
   a compatible worker at `~/.local/share/huey/whisper-worker/worker.py` with
   `status` and graceful `unload` commands. The switch checks for 5 GiB free
   before starting the worker. This extension does not install the worker,
-  download weights, or change PyGPT's recording or auto-send settings. Without
-  the worker, the VRAM and temperature readouts still work.
+  download weights, or change the cockpit's recording or auto-send settings.
+  Without the worker, the VRAM and temperature readouts still work.
 
 ## Temperature policy
 
