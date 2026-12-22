@@ -1,0 +1,5 @@
+# Official PyGPT desktop application for the Huey operator workstation.
+# Install in a separate Python 3.13 virtual environment.
+# Do not include HueyOS requirements.txt or constraints.txt in this install.
+# Upstream: https://pypi.org/project/pygpt-net/2.9.1/
+pygpt-net==2.9.1

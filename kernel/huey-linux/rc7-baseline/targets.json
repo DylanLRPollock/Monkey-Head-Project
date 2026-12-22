@@ -1,0 +1,16 @@
+{
+  "commit": "0c2bc7e77f8a46125d6da37a048612fe7dd4be24",
+  "targets": {
+    "i9": {
+      "release": "7.4.0-rc7-huey-mei-test",
+      "patch": "i9-mei.patch",
+      "config_digest": "5801ef3a9ae3c6fca7b5b3d6217240bd272c94139c88bc5e1ff47c3f66a8949b",
+      "original_file_digest": "d764ea7e7f18b8975145878974a791869b04f802f1ce6dd25170c10b1b3049fd"
+    },
+    "legion": {
+      "release": "7.4.0-rc7-huey-console-r2",
+      "config_digest": "07200885e7ca54c756638752badd44825da8cf8dab736d0a760d1ee5bc164b76",
+      "original_file_digest": "74283bd6e0f12bcfd69e0ae3331c236c9508d8b27f9b36bfe038f374a4c9f58a"
+    }
+  }
+}

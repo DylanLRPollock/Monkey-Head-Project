@@ -90,6 +90,11 @@ are handled by a separate, human-approved runbook
 
 ---
 
+## Isolated 7.4-rc7 MEI test
+
+See the [7.4-rc7 build and preboot qualification](7.4-rc7-mei-test.md) for
+an opt-in candidate. This does not change the pinned 7.3.4 defaults.
+
 ## HueyOS 7.3.4 candidate
 
 The approved initial build identity is `7.3.4-huey-testing1`, followed
