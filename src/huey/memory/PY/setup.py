@@ -43,7 +43,7 @@ setup(
         "scikit-learn==1.7.0",
         "torch==2.13.0",
         "tensorflow==2.19.0",
-        "transformers==5.13.1",
+        "transformers==5.25.0",
         "pandas==2.3.0",
         "matplotlib==3.10.3",
         "seaborn==0.13.2",
