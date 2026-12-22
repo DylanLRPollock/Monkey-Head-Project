@@ -29,7 +29,7 @@ cryptography==51.0.1
 
 # --- Local model / orchestration anchors (optional extras) ---
 ollama==0.6.5
-comfy-cli==1.32.0
+comfy-cli==1.33.0
 faster-whisper==1.2.1
 transformers==5.27.1
 
