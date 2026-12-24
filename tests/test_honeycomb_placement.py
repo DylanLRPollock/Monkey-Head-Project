@@ -38,7 +38,9 @@ class TestHoneycombPlacement(unittest.TestCase):
         self.assertEqual(partial.missing_copies, 1)
         self.assertFalse(partial.satisfied)
 
-        complete = plan_placement(request, [independent, same_host, primary, unsuitable])
+        complete = plan_placement(
+            request, [independent, same_host, primary, unsuitable]
+        )
         self.assertEqual(complete.targets, (primary, independent))
         self.assertTrue(complete.satisfied)
 
