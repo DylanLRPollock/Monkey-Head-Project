@@ -19,7 +19,7 @@ The project has three equal tracks: **hardware, software, and documentation**. E
 | Component | What has been shown | What has not |
 | --- | --- | --- |
 | **Unified1 kernel** | The same kernel image and headers boot on the i9 and Legion Go and are their lab defaults. Initramfs and machine-specific DKMS modules are built per host. | A stable kernel release or support for arbitrary hardware. |
-| **Huey Console** | The Legion's built-in mic can capture speech, transcribe it locally with CPU-only whisper.cpp, and put the result in an editable GTK 4 window. | The recorder does not send transcripts or connect to Huey Core. |
+| **Huey Console** | The Legion's built-in mic can capture speech, transcribe it locally with CPU-only whisper.cpp, and put the result in an editable GTK 4 window. | The recorder does not send transcripts or connect to HueyOS services. |
 | **Local compute** | The i9's V100 has run local inference, embedding retrieval and media workloads. Transcription and voice have been exercised separately. | An end-to-end client-to-core workflow, independent failover, or a production multi-node system. |
 | **Hardware inputs** | An Arduino Uno has reported button events from a YK04 receiver over USB. | Reliable tap and hold behavior across repeated tests, or integration with Huey Console. |
 
@@ -34,7 +34,7 @@ The project has three equal tracks: **hardware, software, and documentation**. E
 
 | Hardware | Role | Status |
 | --- | --- | --- |
-| **i9 workstation** | First Huey Core host and fixed hardware bench | Debian 13 Trixie; Core i9-12900K, 16 GiB RAM, Intel UHD 770 for display, and one Tesla V100 PCIe 32 GiB for compute. System storage uses Optane RAID10, home storage uses mirrored SSDs, and bulk storage uses a 2 × 10 TB Btrfs mirror. |
+| **i9 workstation** | Personal daily driver, fixed hardware bench and initial HueyOS service host | Debian 13 Trixie; Core i9-12900K, 16 GiB RAM, Intel UHD 770 for display, and one Tesla V100 PCIe 32 GiB for compute. System storage uses Optane RAID10, home storage uses mirrored SSDs, and bulk storage uses a 2 × 10 TB Btrfs mirror. |
 | **Lenovo Legion Go** | Portable Huey Console | Debian Forky; built-in touch display and microphone. It can leave the bench without becoming the only holder of Core state. That reconnect behavior remains to be tested. |
 | **Commodore 64 case and keyboard** | Candidate physical operator interface | Original case and keyboard, a BMC64 interface board and Raspberry Pi hardware are on hand. First prove that the original keys can reach Huey as keyboard input before mounting anything. |
 | **Deep Archive** | Candidate off-peak bulk storage | A Dell PowerEdge R710 and a pool of 2 TB SAS disks awaiting qualification. The archive is not deployed and is not intended to be continuously available. |
