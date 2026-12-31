@@ -11,8 +11,10 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import stat
+import uuid
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -34,13 +36,17 @@ def timestamp() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def prepare_file(path: Path) -> None:
-    """Create a private regular file in an operator-owned directory."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+def prepare_file(path: Path, *, create: bool = True) -> None:
+    """Validate a private regular file, optionally creating it explicitly."""
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     parent = path.parent.stat()
     if parent.st_uid != os.getuid() or parent.st_mode & 0o022:
         raise PermissionError("Use an owner-controlled journal directory")
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    if create:
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+    descriptor = os.open(path, flags, 0o600)
     try:
         info = os.fstat(descriptor)
         if (
@@ -92,13 +98,48 @@ class FirstLightJournal:
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
-    @contextmanager
-    def _write(self) -> Iterator[sqlite3.Connection]:
+    def _uri(self, mode: str) -> str:
+        return self.path.absolute().as_uri() + f"?mode={mode}"
+
+    def _identity(self, db: sqlite3.Connection) -> str:
+        rows = db.execute("SELECT role, journal_id FROM first_light_meta").fetchall()
+        if len(rows) != 1 or rows[0][0] != self.role:
+            raise ValueError("Journal role does not match")
+        value = rows[0][1]
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
+            raise ValueError("Invalid journal identity")
+        return value
+
+    @staticmethod
+    def _check_schema(db: sqlite3.Connection) -> None:
+        db.execute(
+            "SELECT role, request_id, fingerprint, context, stage, action, result, "
+            "created_at, updated_at FROM first_light_requests LIMIT 0"
+        )
+        db.execute(
+            "SELECT sequence, role, request_id, stage, recorded_at "
+            "FROM first_light_events LIMIT 0"
+        )
+
+    def initialize(self) -> str:
+        """Explicit local provisioning; preserve v2 records and never reset IDs."""
         prepare_file(self.path)
-        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
-            db.row_factory = sqlite3.Row
+        with closing(sqlite3.connect(self._uri("rw"), uri=True, timeout=5)) as db, db:
             db.execute("PRAGMA synchronous = FULL")
             db.execute("BEGIN IMMEDIATE")
+            tables = {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            v2_tables = {"first_light_requests", "first_light_events"}
+            v3_tables = v2_tables | {"first_light_meta"}
+            if tables not in (set(), v2_tables, v3_tables):
+                raise ValueError("Not a complete, dedicated First Light journal")
+            if tables == v3_tables:
+                self._check_schema(db)
+                return self._identity(db)
             db.execute("""CREATE TABLE IF NOT EXISTS first_light_requests (
                     role TEXT NOT NULL, request_id TEXT NOT NULL,
                     fingerprint TEXT NOT NULL, context TEXT NOT NULL, stage TEXT NOT NULL,
@@ -111,6 +152,52 @@ class FirstLightJournal:
                     role TEXT NOT NULL, request_id TEXT NOT NULL,
                     stage TEXT NOT NULL, recorded_at TEXT NOT NULL
                 )""")
+            if (
+                db.execute(
+                    "SELECT 1 FROM first_light_requests WHERE role != ? LIMIT 1",
+                    (self.role,),
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM first_light_events WHERE role != ? LIMIT 1",
+                    (self.role,),
+                ).fetchone()
+            ):
+                raise ValueError("Journal contains records for a different role")
+            db.execute("""CREATE TABLE IF NOT EXISTS first_light_meta (
+                    role TEXT PRIMARY KEY, journal_id TEXT NOT NULL
+                )""")
+            if "first_light_meta" not in tables:
+                db.execute(
+                    "INSERT INTO first_light_meta VALUES (?, ?)",
+                    (self.role, uuid.uuid4().hex),
+                )
+            return self._identity(db)
+
+    def identity(self, *, check_integrity: bool = False) -> str:
+        """Read the identity; never silently create or reinitialise a lost DB."""
+        prepare_file(self.path, create=False)
+        with closing(sqlite3.connect(self._uri("ro"), uri=True, timeout=5)) as db:
+            db.execute("BEGIN")
+            journal_id = self._identity(db)
+            if check_integrity and db.execute("PRAGMA quick_check").fetchall() != [
+                ("ok",)
+            ]:
+                raise ValueError("Journal integrity check failed")
+            # Verify the two expected tables exist, even for an empty journal.
+            self._check_schema(db)
+            return journal_id
+
+    @contextmanager
+    def _write(self, expected_id: str | None = None) -> Iterator[sqlite3.Connection]:
+        prepare_file(self.path, create=False)
+        with closing(sqlite3.connect(self._uri("rw"), uri=True, timeout=5)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA synchronous = FULL")
+            db.execute("BEGIN IMMEDIATE")
+            actual_id = self._identity(db)
+            self._check_schema(db)
+            if expected_id is not None and actual_id != expected_id:
+                raise ValueError("Journal identity changed")
             yield db
 
     def _row(self, db: sqlite3.Connection, request_id: str) -> sqlite3.Row:
@@ -136,11 +223,12 @@ class FirstLightJournal:
         stage: str,
         *,
         context: dict[str, object] | None = None,
+        expected_id: str | None = None,
     ) -> tuple[bool, Record]:
         """Atomically record a new claim or retrieve the existing one."""
         now = timestamp()
         metadata = json.dumps(context or {}, sort_keys=True)
-        with self._write() as db:
+        with self._write(expected_id) as db:
             cursor = db.execute(
                 """INSERT OR IGNORE INTO first_light_requests
                    (role, request_id, fingerprint, context, stage, created_at, updated_at)
@@ -163,10 +251,11 @@ class FirstLightJournal:
         *,
         action: str | None = None,
         result: dict[str, object] | None = None,
+        expected_id: str | None = None,
     ) -> Record:
         """Commit a state transition; allow an identical concurrent completion."""
         raw = json.dumps(result, sort_keys=True) if result is not None else None
-        with self._write() as db:
+        with self._write(expected_id) as db:
             previous = self._row(db, request_id)
             if previous["stage"] != expected:
                 if (
@@ -187,13 +276,12 @@ class FirstLightJournal:
 
     def inspect(self, request_id: str) -> dict[str, object]:
         """Read existing state and transition history without creating a journal."""
-        if not self.path.is_file() or self.path.is_symlink():
-            raise FileNotFoundError("First Light journal not found")
+        prepare_file(self.path, create=False)
         # Open read-only; inspecting status never claims or changes a request.
-        uri = self.path.resolve().as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
+        with closing(sqlite3.connect(self._uri("ro"), uri=True, timeout=5)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
+            journal_id = self._identity(db)
             row = self._row(db, request_id)
             record = _record(row)
             events = db.execute(
@@ -203,6 +291,7 @@ class FirstLightJournal:
             ).fetchall()
             return {
                 "role": self.role,
+                "journal_id": journal_id,
                 "request_id": request_id,
                 "stage": record.stage,
                 "context": json.loads(row["context"]),
