@@ -222,14 +222,19 @@ def test_body_cli_invalid_message_has_no_success_receipt():
 def test_console_core_body_cli_round_trip(tmp_path):
     # Replace only transport with a local fake ssh executable; each role still
     # runs as a separate process through the actual operator-facing CLI.
+    from huey.apps.first_light_journal import FirstLightJournal
+
+    FirstLightJournal(tmp_path / "core.sqlite3", "core").initialize()
+    body_id = FirstLightJournal(tmp_path / "body.sqlite3", "body").initialize()
     ssh = tmp_path / "ssh"
     ssh.write_text(
         f"#!{sys.executable}\n"
         "import os, sys\n"
-        "assert sys.argv[-1] == 'huey-first-light-v2'\n"
+        "assert sys.argv[-1] == 'huey-first-light-v3'\n"
         "role = sys.argv[-2]\n"
         "args = ['core', '--pi-host', 'body', '--mock-model'] if role == 'core' "
         "else ['body', '--simulate']\n"
+        "if role == 'core': args += ['--body-journal-id', os.environ['BODY_ID']]\n"
         "args += ['--journal', os.path.join(os.environ['FIRST_LIGHT_TEST_DIR'], "
         "role + '.sqlite3')]\n"
         "os.execv(sys.executable, [sys.executable, '-m', 'huey.apps.first_light', *args])\n",
@@ -239,6 +244,7 @@ def test_console_core_body_cli_round_trip(tmp_path):
     env = {
         "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
         "FIRST_LIGHT_TEST_DIR": str(tmp_path),
+        "BODY_ID": body_id,
     }
     result = run_cli("console", "--core-host", "core", "flash first light", env=env)
     assert result.returncode == 0, result.stderr
