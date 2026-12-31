@@ -23,11 +23,17 @@ from pathlib import Path
 from typing import BinaryIO
 
 from .first_light_journal import FirstLightJournal, default_journal, fingerprint
+from .first_light_readiness import (
+    body_health,
+    journal_health,
+    model_health,
+    readiness_issues,
+)
 
 MAX_MESSAGE_BYTES = 4096
 PULSE_SECONDS = 0.5
-SSH_COMMAND = "huey-first-light-v2"
-PROTOCOL_VERSION = 2
+SSH_COMMAND = "huey-first-light-v3"
+PROTOCOL_VERSION = 3
 ACTION_SCHEMA = {
     "type": "object",
     "properties": {"action": {"type": "string", "enum": ["pulse", "none"]}},
@@ -241,22 +247,31 @@ def payload(
         or type(message.get("version")) is not int
         or message["version"] != PROTOCOL_VERSION
     ):
-        raise ValueError("Invalid First Light v2 envelope")
+        raise ValueError("Invalid First Light v3 envelope")
     return validate_request_id(message["request_id"]), {
         field: message[field] for field in fields
     }
 
 
 def validate_result(
-    message: dict[str, object], request_id: str, *, simulated: bool | None = None
+    message: dict[str, object],
+    request_id: str,
+    *,
+    simulated: bool | None = None,
+    body_journal_id: str | None = None,
 ) -> dict[str, object]:
-    """Check the envelope and action without trusting an unrelated receipt."""
+    """Check the envelope against the request ID, mode and Body identity."""
     if message.get("action") == "none":
         actual, data = payload(message, {"action", "status"})
         if simulated is not None or data != {"action": "none", "status": "skipped"}:
             raise ValueError("Invalid First Light skip receipt")
     else:
-        actual, data = payload(message, {"action", "status", "simulated"})
+        actual, data = payload(
+            message, {"action", "status", "simulated", "body_journal_id"}
+        )
+        returned_id = validate_request_id(data.pop("body_journal_id"))
+        if body_journal_id is not None and returned_id != body_journal_id:
+            raise ValueError("Body journal identity does not match the receipt")
         validate_receipt(data)
         if simulated is not None and data["simulated"] is not simulated:
             raise ValueError("Body mode does not match the requested mode")
@@ -274,37 +289,57 @@ def journaled_core(
     destination: str,
     model: str,
     simulated: bool,
+    body_journal_id: str,
 ) -> dict[str, object]:
     """Persist a decision before dispatch, and reuse it on a same-ID retry."""
     request_id, data = payload(message, {"text"})
     text = operator_text(data)
+    validate_request_id(body_journal_id)
+    core_id = journal.identity()
     context: dict[str, object] = {
         "destination": destination,
         "model": model,
         "simulated": simulated,
+        "body_journal_id": body_journal_id,
     }
     binding = fingerprint({"text": text, **context})
-    created, record = journal.claim(request_id, binding, "deciding", context=context)
+    created, record = journal.claim(
+        request_id, binding, "deciding", context=context, expected_id=core_id
+    )
     if created:
         try:
             action = model_action(decide(text))
         except (Exception, KeyboardInterrupt):
-            journal.transition(request_id, "deciding", "decision_failed")
+            journal.transition(
+                request_id, "deciding", "decision_failed", expected_id=core_id
+            )
             raise
         if action == "none":
             result = envelope(request_id, action="none", status="skipped")
             journal.transition(
-                request_id, "deciding", "skipped", action=action, result=result
+                request_id,
+                "deciding",
+                "skipped",
+                action=action,
+                result=result,
+                expected_id=core_id,
             )
             return result
-        record = journal.transition(request_id, "deciding", "ready", action=action)
+        record = journal.transition(
+            request_id, "deciding", "ready", action=action, expected_id=core_id
+        )
 
     if record.stage in ("complete", "skipped") and record.result is not None:
         expected = simulated if record.stage == "complete" else None
         expected_action = "pulse" if record.stage == "complete" else "none"
         if record.result.get("action") != expected_action:
             raise ValueError("Stored receipt does not match the Core state")
-        return validate_result(record.result, request_id, simulated=expected)
+        return validate_result(
+            record.result,
+            request_id,
+            simulated=expected,
+            body_journal_id=body_journal_id,
+        )
     if record.stage != "ready" or record.action != "pulse":
         raise RequestStateError(
             "No dispatch: the request has an unfinished or failed decision; inspect Core."
@@ -314,13 +349,24 @@ def journaled_core(
     result = validate_result(
         send_to_body(
             envelope(
-                request_id, action="pulse", mode="simulate" if simulated else "hardware"
+                request_id,
+                action="pulse",
+                mode="simulate" if simulated else "hardware",
+                body_journal_id=body_journal_id,
             )
         ),
         request_id,
         simulated=simulated,
+        body_journal_id=body_journal_id,
     )
-    journal.transition(request_id, "ready", "complete", action="pulse", result=result)
+    journal.transition(
+        request_id,
+        "ready",
+        "complete",
+        action="pulse",
+        result=result,
+        expected_id=core_id,
+    )
     return result
 
 
@@ -332,31 +378,54 @@ def journaled_body(
     pause: Callable[[float], None] = time.sleep,
 ) -> dict[str, object]:
     """Claim once, before any output; return stored completions on replays."""
-    request_id, data = payload(message, {"action", "mode"})
+    request_id, data = payload(message, {"action", "mode", "body_journal_id"})
+    expected_id = validate_request_id(data.pop("body_journal_id"))
     mode = "simulate" if pin is None else "hardware"
     if data != {"action": "pulse", "mode": mode}:
         raise ValueError("Body accepts only a pulse matching its configured mode")
     if pin is not None and not 4 <= pin <= 27:
         raise ValueError("Choose an explicitly wired BCM GPIO pin from 4 to 27")
+    if journal.identity() != expected_id:
+        raise RequestStateError("Body journal identity mismatch; no action taken")
     with journal.exclusive_body():
         context: dict[str, object] = {"action": "pulse", "mode": mode, "pin": pin}
         binding = fingerprint(context)
-        created, record = journal.claim(request_id, binding, "claimed", context=context)
+        created, record = journal.claim(
+            request_id, binding, "claimed", context=context, expected_id=expected_id
+        )
         if not created:
             if record.stage == "complete" and record.result is not None:
-                return validate_result(record.result, request_id, simulated=pin is None)
+                return validate_result(
+                    record.result,
+                    request_id,
+                    simulated=pin is None,
+                    body_journal_id=expected_id,
+                )
             raise RequestStateError(
                 "No replay: Body may have acted already. Inspect its journal and LED."
             )
         try:
             result = envelope(
-                request_id, **body_request({"action": "pulse"}, pin=pin, pause=pause)
+                request_id,
+                body_journal_id=expected_id,
+                **body_request({"action": "pulse"}, pin=pin, pause=pause),
             )
         except (Exception, KeyboardInterrupt):
-            journal.transition(request_id, "claimed", "uncertain", action="pulse")
+            journal.transition(
+                request_id,
+                "claimed",
+                "uncertain",
+                action="pulse",
+                expected_id=expected_id,
+            )
             raise
         journal.transition(
-            request_id, "claimed", "complete", action="pulse", result=result
+            request_id,
+            "claimed",
+            "complete",
+            action="pulse",
+            result=result,
+            expected_id=expected_id,
         )
         return result
 
@@ -367,19 +436,97 @@ def demo(text: str) -> dict[str, object]:
     message = decode_message(encode_message(envelope(request_id, text=text)))
     with tempfile.TemporaryDirectory(prefix="huey-first-light-") as directory:
         root = Path(directory)
+        core = FirstLightJournal(root / "core.sqlite3", "core")
+        body = FirstLightJournal(root / "body.sqlite3", "body")
+        core.initialize()
+        body_id = body.initialize()
         return journaled_core(
             message,
             mock_walnut,
             lambda action: journaled_body(
                 decode_message(encode_message(action)),
-                journal=FirstLightJournal(root / "body.sqlite3", "body"),
+                journal=body,
                 pin=None,
             ),
-            journal=FirstLightJournal(root / "core.sqlite3", "core"),
+            journal=core,
             destination="local-demo",
             model="mock",
             simulated=True,
+            body_journal_id=body_id,
         )
+
+
+def probe_id(message: dict[str, object]) -> str:
+    request_id, data = payload(message, {"operation"})
+    if data != {"operation": "probe"}:
+        raise ValueError("Invalid readiness probe")
+    return request_id
+
+
+def core_probe(args: argparse.Namespace, request_id: str) -> dict[str, object]:
+    core: dict[str, object] = {
+        "journal": journal_health(FirstLightJournal(args.journal, "core")),
+        "model": model_health(args.model, mock=args.mock_model),
+    }
+    try:
+        result = ssh_exchange(
+            args.pi_host, envelope(request_id, operation="probe"), timeout=15
+        )
+        actual, body = payload(result, {"journal", "mode", "gpio"})
+        if actual != request_id:
+            raise ValueError("Mismatched Body probe")
+        issues = readiness_issues(
+            core,
+            body,
+            expected_body_id=args.body_journal_id,
+            expected_mode="hardware" if args.live_body else "simulate",
+        )
+    except Exception:
+        body = {"transport": "unavailable"}
+        issues = readiness_issues(
+            core,
+            body,
+            expected_body_id=args.body_journal_id,
+            expected_mode="hardware" if args.live_body else "simulate",
+        )
+    return envelope(
+        request_id,
+        operation="probe",
+        status="blocked" if issues else "preflight_passed",
+        issues=issues,
+        core=core,
+        body=body,
+        actuation_verified=False,
+    )
+
+
+def console_probe(host: str) -> dict[str, object]:
+    request_id = uuid.uuid4().hex
+    try:
+        result = ssh_exchange(host, envelope(request_id, operation="probe"), timeout=30)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return envelope(
+            request_id,
+            operation="probe",
+            status="blocked",
+            issues=["core_transport_or_protocol"],
+            core={},
+            body={},
+            actuation_verified=False,
+        )
+    actual, data = payload(
+        result, {"operation", "status", "issues", "core", "body", "actuation_verified"}
+    )
+    if (
+        actual != request_id
+        or data["operation"] != "probe"
+        or data["actuation_verified"] is not False
+        or data["status"] not in ("blocked", "preflight_passed")
+        or not isinstance(data["issues"], list)
+        or bool(data["issues"]) != (data["status"] == "blocked")
+    ):
+        raise ValueError("Malformed Core readiness response")
+    return result
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -395,8 +542,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="reuse the same ID and text after a lost receipt",
     )
     console.add_argument("text")
+    doctor = roles.add_parser(
+        "doctor", help="read-only console-to-Core-to-Body preflight"
+    )
+    doctor.add_argument("--core-host", required=True)
+    init = roles.add_parser("init", help="locally initialize or migrate a journal")
+    init.add_argument("node", choices=["core", "body"])
+    init.add_argument("--journal", type=Path)
     core = roles.add_parser("core", help="read operator JSON from stdin")
     core.add_argument("--pi-host", required=True)
+    core.add_argument("--body-journal-id", type=validate_request_id, required=True)
     core.add_argument("--journal", type=Path, default=default_journal("core"))
     core.add_argument(
         "--live-body",
@@ -421,6 +576,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def dispatch(args: argparse.Namespace) -> dict[str, object]:
     if args.role == "demo":
         return demo(args.text)
+    if args.role == "init":
+        journal = FirstLightJournal(
+            args.journal or default_journal(args.node), args.node
+        )
+        return {"role": args.node, "journal_id": journal.initialize()}
+    if args.role == "doctor":
+        return console_probe(args.core_host)
     if args.role == "status":
         journal = FirstLightJournal(
             args.journal or default_journal(args.node), args.node
@@ -436,6 +598,18 @@ def dispatch(args: argparse.Namespace) -> dict[str, object]:
         return validate_result(
             ssh_exchange(args.core_host, message, timeout=90), request_id
         )
+    return receive(args)
+
+
+def receive(args: argparse.Namespace) -> dict[str, object]:
+    message = read_message(sys.stdin.buffer)
+    if message.get("operation") == "probe":
+        request_id = probe_id(message)
+        if args.role == "core":
+            return core_probe(args, request_id)
+        return envelope(
+            request_id, **body_health(FirstLightJournal(args.journal, "body"), args.pin)
+        )
     if args.role == "core":
 
         def decide(text: str) -> str:
@@ -444,16 +618,17 @@ def dispatch(args: argparse.Namespace) -> dict[str, object]:
             return ollama_walnut(text, args.model)
 
         return journaled_core(
-            read_message(sys.stdin.buffer),
+            message,
             decide,
             lambda action: ssh_exchange(args.pi_host, action, timeout=15),
             journal=FirstLightJournal(args.journal, "core"),
             destination=args.pi_host,
             model="mock" if args.mock_model else f"ollama:{args.model}",
             simulated=not args.live_body,
+            body_journal_id=args.body_journal_id,
         )
     return journaled_body(
-        read_message(sys.stdin.buffer),
+        message,
         journal=FirstLightJournal(args.journal, "body"),
         pin=args.pin,
     )
@@ -482,7 +657,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"First Light failed ({type(exc).__name__})", file=sys.stderr)
         return 1
     print(json.dumps(result))
-    return 0
+    return 2 if args.role == "doctor" and result.get("status") == "blocked" else 0
 
 
 if __name__ == "__main__":
