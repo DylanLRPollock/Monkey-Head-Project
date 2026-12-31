@@ -26,6 +26,7 @@ myst_enable_extensions = ["colon_fence"]
 include_patterns = [
     "index.rst",
     "integrations/gnome-vram-panel.md",
+    "runbooks/first-light.md",
     "architecture/current-lab-and-core.md",
     "development/v101.1-namespace-migration.md",
     "security/security-hardening-status.md",
