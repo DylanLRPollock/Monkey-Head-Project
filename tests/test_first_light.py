@@ -209,7 +209,8 @@ def run_cli(*args, env=None, message=None):
 def test_demo_cli():
     result = run_cli("demo", "flash first light")
     assert result.returncode == 0
-    assert json.loads(result.stdout) == first_light.receipt(True)
+    response = json.loads(result.stdout)
+    assert first_light.validate_result(response, response["request_id"], simulated=True)
 
 
 def test_body_cli_invalid_message_has_no_success_receipt():
@@ -225,21 +226,30 @@ def test_console_core_body_cli_round_trip(tmp_path):
     ssh.write_text(
         f"#!{sys.executable}\n"
         "import os, sys\n"
-        "assert sys.argv[-1] == 'huey-first-light-v1'\n"
+        "assert sys.argv[-1] == 'huey-first-light-v2'\n"
         "role = sys.argv[-2]\n"
         "args = ['core', '--pi-host', 'body', '--mock-model'] if role == 'core' "
         "else ['body', '--simulate']\n"
+        "args += ['--journal', os.path.join(os.environ['FIRST_LIGHT_TEST_DIR'], "
+        "role + '.sqlite3')]\n"
         "os.execv(sys.executable, [sys.executable, '-m', 'huey.apps.first_light', *args])\n",
         encoding="utf-8",
     )
     ssh.chmod(0o700)
-    env = {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "FIRST_LIGHT_TEST_DIR": str(tmp_path),
+    }
     result = run_cli("console", "--core-host", "core", "flash first light", env=env)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == first_light.receipt(True)
+    response = json.loads(result.stdout)
+    assert first_light.validate_result(response, response["request_id"], simulated=True)
     skipped = run_cli("console", "--core-host", "core", "hello", env=env)
     assert skipped.returncode == 0, skipped.stderr
-    assert json.loads(skipped.stdout) == {"action": "none", "status": "skipped"}
+    response = json.loads(skipped.stdout)
+    assert response == first_light.envelope(
+        response["request_id"], action="none", status="skipped"
+    )
 
 
 def test_transport_failure_has_no_success_receipt(tmp_path):

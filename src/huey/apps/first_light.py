@@ -15,13 +15,19 @@ import signal
 # Fixed SSH executable and argument list; no user-supplied shell commands.
 import subprocess  # nosec B404
 import sys
+import tempfile
 import time
+import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import BinaryIO
+
+from .first_light_journal import FirstLightJournal, default_journal, fingerprint
 
 MAX_MESSAGE_BYTES = 4096
 PULSE_SECONDS = 0.5
-SSH_COMMAND = "huey-first-light-v1"
+SSH_COMMAND = "huey-first-light-v2"
+PROTOCOL_VERSION = 2
 ACTION_SCHEMA = {
     "type": "object",
     "properties": {"action": {"type": "string", "enum": ["pulse", "none"]}},
@@ -166,7 +172,7 @@ def core_request(
     decide: Callable[[str], str],
     send_to_body: Callable[[dict[str, object]], dict[str, object]],
 ) -> dict[str, object]:
-    """Model outputs are data, never code; dispatch only the allowlisted cue."""
+    """Pure v1 helper; the live CLI uses journaled_core for durable dispatch."""
     action = model_action(decide(operator_text(message)))
     if action == "none":
         return {"action": "none", "status": "skipped"}
@@ -209,14 +215,171 @@ def body_request(
     return receipt(simulated=False)
 
 
-def demo(text: str) -> dict[str, object]:
-    """Exercise the same Core and Body logic locally, without a network or LED."""
-    message = decode_message(encode_message({"text": text}))
-    return core_request(
-        message,
-        mock_walnut,
-        lambda action: body_request(decode_message(encode_message(action)), pin=None),
+class RequestStateError(RuntimeError):
+    """A safe, operator-readable state error, not raw model or transport text."""
+
+
+def validate_request_id(value: object) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
+        raise ValueError("First Light request ID must be 32 lowercase hex digits")
+    return value
+
+
+def envelope(request_id: str, **fields: object) -> dict[str, object]:
+    return {
+        "version": PROTOCOL_VERSION,
+        "request_id": validate_request_id(request_id),
+        **fields,
+    }
+
+
+def payload(
+    message: dict[str, object], fields: set[str]
+) -> tuple[str, dict[str, object]]:
+    if (
+        set(message) != fields | {"version", "request_id"}
+        or type(message.get("version")) is not int
+        or message["version"] != PROTOCOL_VERSION
+    ):
+        raise ValueError("Invalid First Light v2 envelope")
+    return validate_request_id(message["request_id"]), {
+        field: message[field] for field in fields
+    }
+
+
+def validate_result(
+    message: dict[str, object], request_id: str, *, simulated: bool | None = None
+) -> dict[str, object]:
+    """Check the envelope and action without trusting an unrelated receipt."""
+    if message.get("action") == "none":
+        actual, data = payload(message, {"action", "status"})
+        if simulated is not None or data != {"action": "none", "status": "skipped"}:
+            raise ValueError("Invalid First Light skip receipt")
+    else:
+        actual, data = payload(message, {"action", "status", "simulated"})
+        validate_receipt(data)
+        if simulated is not None and data["simulated"] is not simulated:
+            raise ValueError("Body mode does not match the requested mode")
+    if actual != request_id:
+        raise ValueError("First Light receipt has a different request ID")
+    return message
+
+
+def journaled_core(
+    message: dict[str, object],
+    decide: Callable[[str], str],
+    send_to_body: Callable[[dict[str, object]], dict[str, object]],
+    *,
+    journal: FirstLightJournal,
+    destination: str,
+    model: str,
+    simulated: bool,
+) -> dict[str, object]:
+    """Persist a decision before dispatch, and reuse it on a same-ID retry."""
+    request_id, data = payload(message, {"text"})
+    text = operator_text(data)
+    context: dict[str, object] = {
+        "destination": destination,
+        "model": model,
+        "simulated": simulated,
+    }
+    binding = fingerprint({"text": text, **context})
+    created, record = journal.claim(request_id, binding, "deciding", context=context)
+    if created:
+        try:
+            action = model_action(decide(text))
+        except (Exception, KeyboardInterrupt):
+            journal.transition(request_id, "deciding", "decision_failed")
+            raise
+        if action == "none":
+            result = envelope(request_id, action="none", status="skipped")
+            journal.transition(
+                request_id, "deciding", "skipped", action=action, result=result
+            )
+            return result
+        record = journal.transition(request_id, "deciding", "ready", action=action)
+
+    if record.stage in ("complete", "skipped") and record.result is not None:
+        expected = simulated if record.stage == "complete" else None
+        expected_action = "pulse" if record.stage == "complete" else "none"
+        if record.result.get("action") != expected_action:
+            raise ValueError("Stored receipt does not match the Core state")
+        return validate_result(record.result, request_id, simulated=expected)
+    if record.stage != "ready" or record.action != "pulse":
+        raise RequestStateError(
+            "No dispatch: the request has an unfinished or failed decision; inspect Core."
+        )
+    # A lost receipt leaves Core ready. Reusing the same ID is safe only with
+    # the same Body and its intact journal; Body claims before touching GPIO.
+    result = validate_result(
+        send_to_body(
+            envelope(
+                request_id, action="pulse", mode="simulate" if simulated else "hardware"
+            )
+        ),
+        request_id,
+        simulated=simulated,
     )
+    journal.transition(request_id, "ready", "complete", action="pulse", result=result)
+    return result
+
+
+def journaled_body(
+    message: dict[str, object],
+    *,
+    journal: FirstLightJournal,
+    pin: int | None,
+    pause: Callable[[float], None] = time.sleep,
+) -> dict[str, object]:
+    """Claim once, before any output; return stored completions on replays."""
+    request_id, data = payload(message, {"action", "mode"})
+    mode = "simulate" if pin is None else "hardware"
+    if data != {"action": "pulse", "mode": mode}:
+        raise ValueError("Body accepts only a pulse matching its configured mode")
+    if pin is not None and not 4 <= pin <= 27:
+        raise ValueError("Choose an explicitly wired BCM GPIO pin from 4 to 27")
+    with journal.exclusive_body():
+        context: dict[str, object] = {"action": "pulse", "mode": mode, "pin": pin}
+        binding = fingerprint(context)
+        created, record = journal.claim(request_id, binding, "claimed", context=context)
+        if not created:
+            if record.stage == "complete" and record.result is not None:
+                return validate_result(record.result, request_id, simulated=pin is None)
+            raise RequestStateError(
+                "No replay: Body may have acted already. Inspect its journal and LED."
+            )
+        try:
+            result = envelope(
+                request_id, **body_request({"action": "pulse"}, pin=pin, pause=pause)
+            )
+        except (Exception, KeyboardInterrupt):
+            journal.transition(request_id, "claimed", "uncertain", action="pulse")
+            raise
+        journal.transition(
+            request_id, "claimed", "complete", action="pulse", result=result
+        )
+        return result
+
+
+def demo(text: str) -> dict[str, object]:
+    """Run the journaled protocol offline in a temporary private directory."""
+    request_id = uuid.uuid4().hex
+    message = decode_message(encode_message(envelope(request_id, text=text)))
+    with tempfile.TemporaryDirectory(prefix="huey-first-light-") as directory:
+        root = Path(directory)
+        return journaled_core(
+            message,
+            mock_walnut,
+            lambda action: journaled_body(
+                decode_message(encode_message(action)),
+                journal=FirstLightJournal(root / "body.sqlite3", "body"),
+                pin=None,
+            ),
+            journal=FirstLightJournal(root / "core.sqlite3", "core"),
+            destination="local-demo",
+            model="mock",
+            simulated=True,
+        )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -226,29 +389,53 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     local.add_argument("text")
     console = roles.add_parser("console", help="send text to the Core SSH alias")
     console.add_argument("--core-host", required=True)
+    console.add_argument(
+        "--request-id",
+        type=validate_request_id,
+        help="reuse the same ID and text after a lost receipt",
+    )
     console.add_argument("text")
     core = roles.add_parser("core", help="read operator JSON from stdin")
     core.add_argument("--pi-host", required=True)
+    core.add_argument("--journal", type=Path, default=default_journal("core"))
+    core.add_argument(
+        "--live-body",
+        action="store_true",
+        help="explicitly expect a hardware rather than simulated pulse",
+    )
     model = core.add_mutually_exclusive_group(required=True)
     model.add_argument("--model")
     model.add_argument("--mock-model", action="store_true")
     body = roles.add_parser("body", help="read the single fixed cue from stdin")
+    body.add_argument("--journal", type=Path, default=default_journal("body"))
     output = body.add_mutually_exclusive_group(required=True)
     output.add_argument("--simulate", action="store_true")
     output.add_argument("--pin", type=int, help="explicit BCM pin of bench LED")
+    status = roles.add_parser("status", help="inspect one local durable request")
+    status.add_argument("node", choices=["core", "body"])
+    status.add_argument("request_id", type=validate_request_id)
+    status.add_argument("--journal", type=Path)
     return parser.parse_args(argv)
 
 
 def dispatch(args: argparse.Namespace) -> dict[str, object]:
     if args.role == "demo":
         return demo(args.text)
+    if args.role == "status":
+        journal = FirstLightJournal(
+            args.journal or default_journal(args.node), args.node
+        )
+        return journal.inspect(args.request_id)
     if args.role == "console":
-        message = {"text": args.text}
-        operator_text(message)
-        result = ssh_exchange(args.core_host, message, timeout=90)
-        if result == {"action": "none", "status": "skipped"}:
-            return result
-        return validate_receipt(result)
+        request_id = args.request_id or uuid.uuid4().hex
+        operator_text({"text": args.text})
+        message = envelope(request_id, text=args.text)
+        # Display before contacting Core; the operator can recover this ID
+        # even when transport fails. stdout remains machine-readable JSON.
+        print(f"First Light request ID: {request_id}", file=sys.stderr, flush=True)
+        return validate_result(
+            ssh_exchange(args.core_host, message, timeout=90), request_id
+        )
     if args.role == "core":
 
         def decide(text: str) -> str:
@@ -256,12 +443,20 @@ def dispatch(args: argparse.Namespace) -> dict[str, object]:
                 return mock_walnut(text)
             return ollama_walnut(text, args.model)
 
-        return core_request(
+        return journaled_core(
             read_message(sys.stdin.buffer),
             decide,
             lambda action: ssh_exchange(args.pi_host, action, timeout=15),
+            journal=FirstLightJournal(args.journal, "core"),
+            destination=args.pi_host,
+            model="mock" if args.mock_model else f"ollama:{args.model}",
+            simulated=not args.live_body,
         )
-    return body_request(read_message(sys.stdin.buffer), pin=args.pin)
+    return journaled_body(
+        read_message(sys.stdin.buffer),
+        journal=FirstLightJournal(args.journal, "body"),
+        pin=args.pin,
+    )
 
 
 def interrupt(_signum: int, _frame: object) -> None:
@@ -279,6 +474,9 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("First Light interrupted; no completion receipt", file=sys.stderr)
         return 130
+    except RequestStateError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except Exception as exc:
         # Do not echo untrusted model stdout, operator messages or SSH stderr.
         print(f"First Light failed ({type(exc).__name__})", file=sys.stderr)
