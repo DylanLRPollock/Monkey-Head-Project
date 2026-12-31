@@ -65,6 +65,13 @@ class GPIOZeroDigitalActuator(ActuatorPlugin):
             raise ValueError(f"Unsupported command {command!r} for gpiozero actuator")
         return {"state": command}
 
+    def shutdown(self) -> None:
+        """Turn the digital output off before releasing the GPIO device."""
+        try:
+            self._device.off()
+        finally:
+            self._device.close()
+
 
 class SerialLineSensor(SensorPlugin):
     """Serial sensor using :mod:`pyserial` to read newline terminated data."""
