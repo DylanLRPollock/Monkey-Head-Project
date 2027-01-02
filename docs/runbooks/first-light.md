@@ -13,8 +13,9 @@ required for this milestone. It is not a general-purpose control service.
 ## 1. Check the software offline
 
 Use the same checkout on all three machines (Python 3.13). This revision uses
-wire protocol version 2: update all three roles together before deployment;
-unversioned requests from the first prototype are rejected without actuation.
+wire protocol version 3: update all three roles together before deployment.
+V1 and v2 wire messages are rejected without actuation. V3 pins the original
+Body journal identity and never silently recreates a missing journal.
 From the checkout root:
 
 ```sh
@@ -22,13 +23,34 @@ PYTHONPATH=src python3.13 -m huey.apps.first_light demo "flash first light"
 PYTHONPATH=src python3.13 -m huey.apps.first_light demo "hello"
 ```
 
-Both responses include `"version": 2` and a generated 32-character
+Both responses include `"version": 3` and a generated 32-character
 `request_id`. The first reports `"action": "pulse", "status": "complete",
 "simulated": true`; the second reports `"action": "none", "status": "skipped"`.
-The demo uses temporary journals, a deterministic stand-in for Walnut and
+A pulse receipt also includes the Body journal ID. The demo uses temporary journals, a deterministic stand-in for Walnut and
 logical GPIO, not actual model inference or a physical light.
 
-## 2. Prepare the Body bench test
+## 2. Provision the journal and prepare the Body bench test
+
+On the two receiving machines, initialize their own journal under the same
+account that will receive the dedicated SSH key:
+
+```sh
+# On the i9:
+PYTHONPATH=src python3.13 -m huey.apps.first_light init core
+# On the Pi:
+PYTHONPATH=src python3.13 -m huey.apps.first_light init body
+```
+
+Record the `journal_id` printed by the Pi. It is a random persistent
+identifier, **not a secret** or an SSH credential. Core must pin that exact
+identifier in its configuration. Re-running `init` on the existing journal
+does not reset it; it can explicitly migrate a complete v2 journal without
+deleting records. Never initialize a replacement just to retry an old
+request. A lost or corrupted database blocks dispatch; a genuinely new Body
+journal has a different identity. An already-initialized journal with missing
+tables is not repaired by `init`. This does not prevent replay after a rollback
+of a stale backup with the same identity. Inspect state before restoring
+backups or reprovisioning, and do not reuse IDs from an earlier deployment.
 
 Only use a known, low-voltage indicator LED, not a servo, relay, mains
 device, or the monkey head's existing wiring. With the Pi powered off,
@@ -48,13 +70,15 @@ First try a simulation, then only after checking the wiring and permissions
 run the real local command on the Pi:
 
 ```sh
+# Substitute the actual 32-character journal ID from init body.
+body_id=BODY_JOURNAL_ID
 id=$(python3.13 -c 'import uuid; print(uuid.uuid4().hex)')
-printf '{"version":2,"request_id":"%s","action":"pulse","mode":"simulate"}' "$id" |
+printf '{"version":3,"request_id":"%s","action":"pulse","mode":"simulate","body_journal_id":"%s"}' "$id" "$body_id" |
   PYTHONPATH=src python3.13 -m huey.apps.first_light body --simulate
 
 # Only with the verified bench LED connected; use a new ID:
 id=$(python3.13 -c 'import uuid; print(uuid.uuid4().hex)')
-printf '{"version":2,"request_id":"%s","action":"pulse","mode":"hardware"}' "$id" |
+printf '{"version":3,"request_id":"%s","action":"pulse","mode":"hardware","body_journal_id":"%s"}' "$id" "$body_id" |
   PYTHONPATH=src python3.13 -m huey.apps.first_light body --pin 22
 ```
 
@@ -109,19 +133,36 @@ the receiving account. An extra external lock is not required. The literal `ssh-
 
 ```text
 # i9 authorized_keys, first test with deterministic mock model
-restrict,command="env PYTHONPATH=/path/to/repo/src /path/to/python3.13 -m huey.apps.first_light core --pi-host first-light-body --mock-model" ssh-ed25519 AAAA... first-light-core
+restrict,command="env PYTHONPATH=/path/to/repo/src /path/to/python3.13 -m huey.apps.first_light core --pi-host first-light-body --body-journal-id BODY_JOURNAL_ID --mock-model" ssh-ed25519 AAAA... first-light-core
 
 # Pi authorized_keys, start with simulation
 restrict,command="env PYTHONPATH=/path/to/repo/src /path/to/python3.13 -m huey.apps.first_light body --simulate" ssh-ed25519 AAAA... first-light-body
 ```
 
 Use a private directory for the lock file and keep the checkout writable only
-by the account owner. The force command ignores the client-provided remote
-command; SSH configuration is an operator-owned prerequisite, not installed
+by the account owner. Replace `BODY_JOURNAL_ID` with the identifier observed locally on the Pi.
+The force command ignores the client-provided remote command; SSH configuration is an operator-owned prerequisite, not installed
 or altered automatically by First Light. Never expose an unrestricted shell
 using the dedicated keys.
 
-On the Legion, run:
+On the Legion, first run the non-actuating preflight:
+
+```sh
+PYTHONPATH=src python3.13 -m huey.apps.first_light doctor \
+  --core-host first-light-core
+```
+
+The preflight traverses both authenticated SSH hops and returns JSON with
+Core journal and local model availability, Body journal identity, configured
+mode and GPIO package presence. It never generates a model response or opens
+a GPIO device. A blocked preflight returns nonzero with issue labels such as
+`core_transport_or_protocol`, `core_journal`, `core_model`, `body_transport`, `body_journal`,
+`body_identity`, `body_mode` or `body_gpio`. It does not create a new
+journal or claim an action. Even `preflight_passed` has
+`"actuation_verified": false`: it is not a check of actual wiring, GPIO pin
+permissions, model generation or LED operation.
+
+After the simulated preflight passes, on the Legion run:
 
 ```sh
 PYTHONPATH=src python3.13 -m huey.apps.first_light console \
@@ -144,12 +185,12 @@ into a dedicated environment). Change only the Core forced command, replacing
 The structured-output schema contains only `pulse` and `none`. The Core
 validates the response independently of the schema.
 
-Test again with Body still simulated. Once that works and the local LED test
+Run the Doctor again, then test with Body still simulated. Once that works and the local LED test
 has succeeded, change the Pi forced command from `--simulate` to `--pin 22` and explicitly
 add `--live-body` to the Core forced command. Both nodes must agree on the
 mode; an accidental connection to a live Body from a simulated Core will
 fail before touching GPIO. Use a **new** request ID for the live test.
-Send the command again from the Legion. Observe the physical
+Run Doctor in hardware mode without actuating GPIO, then send the command from the Legion. Observe the physical
 LED turn on and off exactly once. This, plus a valid completion receipt, is
 the milestone's finish line. Keep only the LED attached until the later
 motion-control design is ready.
@@ -171,9 +212,12 @@ output. A hash of short predictable text is not an anonymization guarantee.
 The receiving role accepts an optional local `--journal PATH` setting. Keep
 the path stable, on a local filesystem controlled by that account, and backed
 up with the rest of its state. Do not delete, reset, copy sideways or switch
-journals while recovering a request. Replacing Body or losing its journal
-also loses its replay protection. This is local at-most-once **attempt**
-semantics, not a guarantee of distributed exactly-once actuation.
+journals while recovering a request. A new Body journal ID cannot satisfy the
+original Core's pinned identity; loss of state blocks live requests rather than
+creating a replacement automatically. However, restoring an older backup
+with the same ID can lose replay history. This is local at-most-once
+**attempt** semantics with intact state, not distributed exactly-once
+actuation.
 
 Use the same request ID and the same text, model, Body destination and output
 mode if retrying a request after a transport failure. For example, substitute
@@ -190,7 +234,7 @@ PYTHONPATH=src python3.13 -m huey.apps.first_light console \
 ```
 
 The status command is read-only; add `--journal PATH` if using a custom
-path. The receipt must match the original request ID, action and mode.
+path. The receipt must match the original request ID, action, mode and pinned Body journal ID.
 
 | Journal | State | Meaning |
 | --- | --- | --- |
@@ -214,14 +258,30 @@ out of this proof until separate safety and authorization controls exist.
 
 ```sh
 python3.13 -m pytest -q tests/test_first_light.py tests/test_first_light_reliability.py \
-  tests/test_hardware_drivers_coverage.py
+  tests/test_first_light_readiness.py tests/test_hardware_drivers_coverage.py
 ```
 
 The automated tests exercise the real CLI entry points as three separate
 processes using a local stand-in for SSH, along with malformed inputs,
 invalid model responses, mismatched receipts, mode checks, a lost
 acknowledgment across separate processes, durable claims after interruption,
-concurrent output exclusion, private/read-only status, and a mocked GPIO
+concurrent output exclusion, private/read-only status, pinned journal identity,
+missing-state refusal, explicit v2 journal migration, non-actuating three-role
+Doctor probes, and a mocked GPIO
 driver including interruption cleanup. Actual SSH setup, local
 Ollama inference, permissions, wiring and visual confirmation remain
 lab acceptance checks.
+
+For an additional opt-in integration test, on a Linux machine with OpenSSH
+client/server binaries and an unprivileged test account:
+
+```sh
+HUEY_FIRST_LIGHT_REAL_SSH=1 python3.13 -m pytest -q tests/test_first_light_openssh.py
+```
+
+This starts a private loopback daemon with throwaway keys, exercises both
+actual SSH hops and restricted commands, retries the same request ID, verifies
+a wrong host key blocks the request, and shuts the daemon down. No existing
+SSH configuration, account keys, model or GPIO device is used. The test uses
+a temporary server-specific StrictModes exception; do not copy that setting
+to the lab deployment.
